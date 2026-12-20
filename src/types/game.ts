@@ -58,6 +58,16 @@ export type PondThemeId =
   | 'deep_aurora'
   | 'cyber_sakura';
 
+export type PondDecorId = 'lotus' | 'lanterns' | 'bamboo';
+
+export interface PondDecor {
+  id: PondDecorId;
+  name: string;
+  cost: number;
+  accent: string;
+  desc: string;
+}
+
 export interface Bait {
   id: BaitId;
   name: string;
@@ -146,6 +156,8 @@ export interface SaveData {
   upgrades: Record<UpgradeKey, number>;
   unlockedThemes: PondThemeId[];
   activeTheme: PondThemeId;
+  unlockedDecors: PondDecorId[];
+  activeDecors: PondDecorId[];
   settings: SettingsData;
   lastActiveAt: number;
 }

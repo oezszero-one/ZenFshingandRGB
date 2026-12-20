@@ -34,13 +34,52 @@ interface AmbientParticle {
   hue: number;
 }
 
+interface SparkParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  color: string;
+  life: number;
+}
+
+interface LotusPad {
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  angle: number;
+  hasFlower: boolean;
+  notchAngle: number;
+}
+
+interface WaterLantern {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  size: number;
+}
+
+interface CatchSpectacle {
+  fish: Species;
+  elapsed: number;
+  duration: number;
+  firedCallback: boolean;
+}
+
 interface Point2D {
   x: number;
   y: number;
 }
 
 export interface CanvasCallbacks {
-  onStageProgress: (stage: number, total: number, holdPct: number) => void;
+  onStageProgress: (stage: number, total: number, holdPct: number, scalePct: number) => void;
   onCatchComplete: () => void;
   onTiltUpdate: (degX: number, degY: number) => void;
   onBaitDropped: () => void;
@@ -92,7 +131,12 @@ function pointInPolygon(px: number, py: number, poly: Point2D[]): boolean {
   return inside;
 }
 
-function tracePolygon(ctx: CanvasRenderingContext2D, cx: number, cy: number, poly: Point2D[]): void {
+function tracePolygon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  poly: Point2D[],
+): void {
   if (poly.length === 0) return;
   ctx.beginPath();
   ctx.moveTo(cx + poly[0].x, cy + poly[0].y);
@@ -122,6 +166,9 @@ export class CanvasEngine {
   private baitOrbs: BaitOrb[] = [];
   private floatTexts: FloatText[] = [];
   private ambients: AmbientParticle[] = [];
+  private sparks: SparkParticle[] = [];
+  private lotusPads: LotusPad[] = [];
+  private lanterns: WaterLantern[] = [];
   private attractPoint: { x: number; y: number; until: number } | null = null;
 
   private currentFish: Species | null = null;
@@ -138,6 +185,7 @@ export class CanvasEngine {
   private waitRippleTimer = 0;
   private autoFeedAccum = 0;
   private biteFlashAlpha = 0;
+  private catchSpectacle: CatchSpectacle | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -157,6 +205,7 @@ export class CanvasEngine {
 
     this.resize();
     this.initAmbients();
+    this.initDecors();
   }
 
   private initAmbients(): void {
@@ -171,6 +220,37 @@ export class CanvasEngine {
     }));
   }
 
+  private initDecors(): void {
+    const anchors = [
+      { fx: 0.16, fy: 0.24, r: 22, flower: true },
+      { fx: 0.84, fy: 0.28, r: 19, flower: false },
+      { fx: 0.14, fy: 0.62, r: 18, flower: false },
+      { fx: 0.82, fy: 0.6, r: 24, flower: true },
+      { fx: 0.28, fy: 0.44, r: 16, flower: false },
+    ];
+    this.lotusPads = anchors.map((a) => ({
+      homeX: this.width * a.fx,
+      homeY: this.height * a.fy,
+      x: this.width * a.fx,
+      y: this.height * a.fy,
+      vx: 0,
+      vy: 0,
+      r: a.r,
+      angle: Math.random() * Math.PI * 2,
+      hasFlower: a.flower,
+      notchAngle: Math.random() * Math.PI * 2,
+    }));
+
+    this.lanterns = Array.from({ length: 3 }, (_, i) => ({
+      x: this.width * (0.25 + i * 0.25),
+      y: this.height * (0.3 + Math.random() * 0.32),
+      vx: (Math.random() > 0.5 ? 1 : -1) * (5 + Math.random() * 5),
+      vy: (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 4),
+      phase: Math.random() * Math.PI * 2,
+      size: 9 + Math.random() * 3,
+    }));
+  }
+
   resize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = window.innerWidth;
@@ -181,6 +261,7 @@ export class CanvasEngine {
     this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.arenaRadius = Math.max(96, Math.min(this.width * 0.37, 148));
+    if (this.lotusPads.length > 0) this.initDecors();
   }
 
   setActiveTab(tab: TabId): void {
@@ -196,6 +277,9 @@ export class CanvasEngine {
       this.dotTrail = [];
       this.holdProgress = 0;
     }
+    if (phase === 'IDLE') {
+      this.catchSpectacle = null;
+    }
   }
 
   startReeling(fish: Species): void {
@@ -207,13 +291,19 @@ export class CanvasEngine {
     this.dotTrail = [];
     this.holdProgress = 0;
     this.reelElapsed = 0;
-    this.biteFlashAlpha = 0.85;
+    this.biteFlashAlpha = 0.9;
+    this.catchSpectacle = null;
     this.phase = 'REELING';
 
     this.spawnRipple(this.width / 2, this.height / 2, 240, fish.colors[0], 3.4);
     this.spawnRipple(this.width / 2, this.height / 2, 170, fish.colors[1] ?? fish.colors[0], 2.2);
+    this.spawnSparks(this.width / 2, this.height / 2, 14, fish.colors[0]);
     this.spawnTargetRing();
-    this.callbacks.onStageProgress(1, this.stageTotal, 0);
+    this.callbacks.onStageProgress(1, this.stageTotal, 0, Math.round(fish.targetScale * 100));
+  }
+
+  private getStageShrink(): number {
+    return Math.max(0.72, 1 - this.stageCurrent * 0.12);
   }
 
   private spawnTargetRing(): void {
@@ -257,8 +347,35 @@ export class CanvasEngine {
     this.ripples.push({ x, y, r: 6, maxR, color, lineWidth, alpha: 0.85 });
   }
 
+  spawnSparks(x: number, y: number, count: number, color: string): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = 65 + Math.random() * 140;
+      this.sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        r: 1.8 + Math.random() * 2.8,
+        color,
+        life: 0.8 + Math.random() * 0.4,
+      });
+    }
+  }
+
   setAttractPoint(x: number, y: number, nowMs: number): void {
     this.attractPoint = { x, y, until: nowMs + 3800 };
+    // 點擊水面也會輕推鄰近蓮葉
+    for (const pad of this.lotusPads) {
+      const dx = pad.x - x;
+      const dy = pad.y - y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1 && d < 95) {
+        const push = (1 - d / 95) * 90;
+        pad.vx += (dx / d) * push;
+        pad.vy += (dy / d) * push;
+      }
+    }
   }
 
   spawnFeedPellets(count = 4, auto = false): void {
@@ -313,10 +430,22 @@ export class CanvasEngine {
     const autoStat = getAutoFeedStat();
 
     if (this.biteFlashAlpha > 0) {
-      this.biteFlashAlpha = Math.max(0, this.biteFlashAlpha - dt * 1.9);
+      this.biteFlashAlpha = Math.max(0, this.biteFlashAlpha - dt * 1.85);
     }
 
-    // 1. 自動靈餵計時（在魚塘頁面生效）
+    // 捕獲慶祝演出計時
+    if (this.catchSpectacle) {
+      this.catchSpectacle.elapsed += dt;
+      if (
+        this.catchSpectacle.elapsed >= this.catchSpectacle.duration &&
+        !this.catchSpectacle.firedCallback
+      ) {
+        this.catchSpectacle.firedCallback = true;
+        this.callbacks.onCatchComplete();
+      }
+    }
+
+    // 1. 自動靈餵計時
     if (this.activeTab === 'pond' && autoStat.intervalSec > 0 && save.pond.length > 0) {
       this.autoFeedAccum += dt;
       if (this.autoFeedAccum >= autoStat.intervalSec) {
@@ -338,7 +467,18 @@ export class CanvasEngine {
       if (p.x > this.width + 16) p.x = -16;
     }
 
-    // 3. 漣漪
+    // 3. 爆散光點粒子
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const sp = this.sparks[i];
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vx *= 0.94;
+      sp.vy *= 0.94;
+      sp.life -= dt * 1.35;
+      if (sp.life <= 0) this.sparks.splice(i, 1);
+    }
+
+    // 4. 漣漪
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
       rp.r += (rp.maxR - rp.r) * 2.8 * dt + 22 * dt;
@@ -348,7 +488,7 @@ export class CanvasEngine {
       }
     }
 
-    // 4. 餌光球與浮動文字
+    // 5. 餌光球與浮動文字
     for (let i = this.baitOrbs.length - 1; i >= 0; i--) {
       const orb = this.baitOrbs[i];
       orb.y -= 28 * dt;
@@ -363,7 +503,31 @@ export class CanvasEngine {
       if (ft.life <= 0) this.floatTexts.splice(i, 1);
     }
 
-    // 5. 魚塘游動魚群
+    // 6. 魚塘景物物理更新（浮蓮彈回 + 水燈漂流）
+    if (this.activeTab === 'pond') {
+      if (save.activeDecors.includes('lotus')) {
+        for (const pad of this.lotusPads) {
+          pad.vx += (pad.homeX - pad.x) * 1.2 * dt;
+          pad.vy += (pad.homeY - pad.y) * 1.2 * dt;
+          pad.vx *= 0.9;
+          pad.vy *= 0.9;
+          pad.x += pad.vx * dt;
+          pad.y += pad.vy * dt;
+          pad.angle += dt * 0.12;
+        }
+      }
+      if (save.activeDecors.includes('lanterns')) {
+        for (const ln of this.lanterns) {
+          ln.phase += dt * 1.6;
+          ln.x += ln.vx * dt;
+          ln.y += (ln.vy + Math.sin(ln.phase) * 3) * dt;
+          if (ln.x < 40 || ln.x > this.width - 40) ln.vx *= -1;
+          if (ln.y < 90 || ln.y > this.height - 150) ln.vy *= -1;
+        }
+      }
+    }
+
+    // 7. 魚塘游動魚群
     if (this.attractPoint && nowMs > this.attractPoint.until) {
       this.attractPoint = null;
     }
@@ -432,6 +596,19 @@ export class CanvasEngine {
         f.y += Math.sin(f.angle) * (f.speed * 52) * dt;
       }
 
+      // 魚游過時輕推蓮葉
+      if (this.activeTab === 'pond' && save.activeDecors.includes('lotus')) {
+        for (const pad of this.lotusPads) {
+          const dx = pad.x - f.x;
+          const dy = pad.y - f.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 1 && d < pad.r + 28) {
+            pad.vx += (dx / d) * 42 * dt;
+            pad.vy += (dy / d) * 42 * dt;
+          }
+        }
+      }
+
       const margin = 52;
       if (f.x < margin || f.x > this.width - margin || f.y < 88 || f.y > this.height - 130) {
         const desired = Math.atan2(this.height * 0.45 - f.y, this.width / 2 - f.x);
@@ -439,10 +616,10 @@ export class CanvasEngine {
       }
 
       f.trail.push({ x: f.x, y: f.y });
-      if (f.trail.length > 16) f.trail.shift();
+      if (f.trail.length > 22) f.trail.shift();
     }
 
-    // 6. 垂釣狀態更新
+    // 8. 垂釣狀態更新
     const tilt = this.gyro.sample();
     this.callbacks.onTiltUpdate(tilt.degX, tilt.degY);
 
@@ -454,7 +631,12 @@ export class CanvasEngine {
       }
     }
 
-    if (this.activeTab === 'fishing' && this.phase === 'REELING' && this.currentFish) {
+    if (
+      this.activeTab === 'fishing' &&
+      this.phase === 'REELING' &&
+      this.currentFish &&
+      !this.catchSpectacle
+    ) {
       this.updateReeling(dt, nowMs, tilt.normX, tilt.normY, this.currentFish);
     }
   }
@@ -535,11 +717,13 @@ export class CanvasEngine {
     this.dotY += (clampedY - this.dotY) * Math.min(1, dt * 14);
 
     this.dotTrail.push({ x: this.dotX, y: this.dotY });
-    if (this.dotTrail.length > 14) this.dotTrail.shift();
+    if (this.dotTrail.length > 16) this.dotTrail.shift();
 
     const sensor = getSensorStat();
-    const effectiveR = sensor.radius * fish.targetScale;
-    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * 0.45;
+    const stageShrink = this.getStageShrink();
+    const effectiveR = sensor.radius * fish.targetScale * stageShrink;
+    const rotSpeed = 0.45 + this.stageCurrent * 0.22;
+    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * rotSpeed;
     const inside = this.isInsideTarget(fish, effectiveR, rotation);
 
     if (inside) {
@@ -554,18 +738,32 @@ export class CanvasEngine {
       if (this.holdProgress >= 1) {
         this.audio.playStage(this.stageCurrent);
         triggerHaptic(getSave().settings.vibe, 'medium', 35);
-        this.spawnRipple(
-          this.width / 2 + this.targetX,
-          this.height / 2 + this.targetY,
-          135,
-          fish.colors[0],
-          3,
-        );
+        const wx = this.width / 2 + this.targetX;
+        const wy = this.height / 2 + this.targetY;
+        this.spawnRipple(wx, wy, 140, fish.colors[0], 3);
+        this.spawnSparks(wx, wy, 16, fish.colors[0]);
         this.stageCurrent++;
         this.holdProgress = 0;
 
         if (this.stageCurrent >= this.stageTotal) {
-          this.callbacks.onCatchComplete();
+          // #3 觸發捕獲躍水慶祝演出
+          this.audio.stopHold();
+          this.spawnRipple(this.width / 2, this.height / 2, 260, fish.colors[0], 3.5);
+          this.spawnRipple(
+            this.width / 2,
+            this.height / 2,
+            190,
+            fish.colors[1] ?? fish.colors[0],
+            2.5,
+          );
+          this.spawnSparks(this.width / 2, this.height / 2, 32, fish.colors[0]);
+          this.biteFlashAlpha = 0.75;
+          this.catchSpectacle = {
+            fish,
+            elapsed: 0,
+            duration: 0.62,
+            firedCallback: false,
+          };
           return;
         }
         this.spawnTargetRing();
@@ -579,11 +777,13 @@ export class CanvasEngine {
       Math.min(this.stageCurrent + 1, this.stageTotal),
       this.stageTotal,
       Math.round(this.holdProgress * 100),
+      Math.round(fish.targetScale * this.getStageShrink() * 100),
     );
   }
 
   render(nowMs: number): void {
     const ctx = this.ctx;
+    const save = getSave();
     const theme = getActiveTheme();
 
     // 1. 水景主題背景
@@ -604,7 +804,12 @@ export class CanvasEngine {
     // 2. 主題環境特效
     this.renderThemeAmbience(ctx, theme.id, nowMs);
 
-    // 3. 漣漪
+    // 3. 池角竹影禪石（在魚群下層）
+    if (this.activeTab === 'pond' && save.activeDecors.includes('bamboo')) {
+      this.renderBambooDecor(ctx, nowMs);
+    }
+
+    // 4. 漣漪
     for (const rp of this.ripples) {
       ctx.save();
       ctx.beginPath();
@@ -616,21 +821,12 @@ export class CanvasEngine {
       ctx.restore();
     }
 
-    // 4. 游動靈魚與尾跡
+    // 5. 游動靈魚：#2 池底模糊投影 + 連續水波絲帶尾跡
     const fishAlpha = this.activeTab === 'pond' ? 0.94 : 0.34;
     for (const f of this.swimFish) {
-      if (this.activeTab === 'pond' && f.trail.length > 1) {
-        for (let i = 0; i < f.trail.length; i++) {
-          const tp = f.trail[i];
-          ctx.beginPath();
-          ctx.arc(tp.x, tp.y, f.isShiny ? 2.6 : 1.8, 0, Math.PI * 2);
-          ctx.fillStyle = f.isShiny
-            ? `hsl(${(nowMs * 0.12 + i * 24) % 360}, 95%, 65%)`
-            : f.species.colors[0];
-          ctx.globalAlpha = (i / f.trail.length) * (f.isShiny ? 0.42 : 0.22);
-          ctx.fill();
-        }
-        ctx.globalAlpha = 1;
+      if (this.activeTab === 'pond') {
+        this.renderFishShadow(ctx, f);
+        this.renderFishRibbonTrail(ctx, f, nowMs);
       }
 
       drawProceduralFish(
@@ -648,8 +844,15 @@ export class CanvasEngine {
       );
     }
 
-    // 5. 魚塘飼料、掉落光球與浮動文字
+    // 6. 魚塘景物上層（浮蓮、水燈）、飼料與掉落光球
     if (this.activeTab === 'pond') {
+      if (save.activeDecors.includes('lotus')) {
+        this.renderLotusPads(ctx, nowMs);
+      }
+      if (save.activeDecors.includes('lanterns')) {
+        this.renderLanterns(ctx);
+      }
+
       for (const p of this.pellets) {
         ctx.save();
         ctx.beginPath();
@@ -686,24 +889,221 @@ export class CanvasEngine {
       }
     }
 
-    // 6. 垂釣競技圓盤 / 浮標
+    // 7. 垂釣競技圓盤 / 浮標
     if (this.activeTab === 'fishing' && this.phase === 'WAITING') {
       this.renderWaitingBobber(ctx, nowMs);
-    } else if (this.activeTab === 'fishing' && this.phase === 'REELING' && this.currentFish) {
+    } else if (
+      this.activeTab === 'fishing' &&
+      this.phase === 'REELING' &&
+      this.currentFish &&
+      !this.catchSpectacle
+    ) {
       this.renderReelingArena(ctx, this.currentFish, nowMs);
     }
 
-    // 7. 上鉤邊緣閃光提示（輔助 iOS 等無網頁震動裝置）
+    // 8. 捕獲躍水放大殘影演出
+    if (this.catchSpectacle) {
+      this.renderCatchSpectacle(ctx, this.catchSpectacle, nowMs);
+    }
+
+    // 9. 爆散光點粒子
+    for (const sp of this.sparks) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, sp.life);
+      ctx.fillStyle = sp.color;
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = sp.color;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 10. 上鉤邊緣閃光提示
     if (this.biteFlashAlpha > 0 && this.currentFish) {
       ctx.save();
       ctx.strokeStyle = this.currentFish.colors[0];
-      ctx.globalAlpha = this.biteFlashAlpha * 0.7;
+      ctx.globalAlpha = this.biteFlashAlpha * 0.72;
       ctx.lineWidth = 14;
       ctx.shadowBlur = 28;
       ctx.shadowColor = this.currentFish.colors[0];
       ctx.strokeRect(0, 0, this.width, this.height);
       ctx.restore();
     }
+  }
+
+  private renderFishShadow(ctx: CanvasRenderingContext2D, f: SwimFish): void {
+    ctx.save();
+    ctx.translate(f.x + 10, f.y + 14);
+    ctx.rotate(f.angle);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, f.size * 0.95, f.size * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderFishRibbonTrail(
+    ctx: CanvasRenderingContext2D,
+    f: SwimFish,
+    nowMs: number,
+  ): void {
+    if (f.trail.length < 3) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 1; i < f.trail.length; i++) {
+      const p0 = f.trail[i - 1];
+      const p1 = f.trail[i];
+      const t = i / f.trail.length;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineWidth = t * (f.isShiny ? 5.5 : 3.8);
+      ctx.globalAlpha = t * (f.isShiny ? 0.48 : 0.24);
+      ctx.strokeStyle = f.isShiny
+        ? `hsl(${(nowMs * 0.14 + i * 18) % 360}, 95%, 65%)`
+        : f.species.colors[0];
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private renderBambooDecor(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    const sway = Math.sin(nowMs * 0.0008) * 5;
+    ctx.save();
+    // 右上角墨竹
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.2)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(this.width - 18, 0);
+    ctx.quadraticCurveTo(this.width - 42 + sway, 95, this.width - 62 + sway, 190);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.16)';
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.translate(this.width - 32 - i * 8 + sway * 0.7, 50 + i * 32);
+      ctx.rotate(-0.6 - i * 0.25);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 22, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 左下角禪石
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.18)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(42, this.height - 155, 38, 22, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(76, this.height - 140, 22, 13, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private renderLotusPads(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    for (const pad of this.lotusPads) {
+      ctx.save();
+      ctx.translate(pad.x, pad.y);
+      ctx.rotate(pad.angle);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, pad.r, pad.notchAngle + 0.25, pad.notchAngle + Math.PI * 2 - 0.25);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.48)';
+      ctx.lineWidth = 1.2;
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = 'rgba(52, 211, 153, 0.35)';
+      ctx.fill();
+      ctx.stroke();
+
+      if (pad.hasFlower) {
+        const pulse = 1 + Math.sin(nowMs * 0.002 + pad.r) * 0.08;
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.55)';
+        ctx.shadowColor = '#f472b6';
+        for (let k = 0; k < 6; k++) {
+          ctx.save();
+          ctx.rotate((k * Math.PI) / 3);
+          ctx.beginPath();
+          ctx.ellipse(pad.r * 0.28 * pulse, 0, 5.5, 2.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = '#fde047';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderLanterns(ctx: CanvasRenderingContext2D): void {
+    for (const ln of this.lanterns) {
+      ctx.save();
+      const glow = ctx.createRadialGradient(ln.x, ln.y, 1, ln.x, ln.y, ln.size * 3.6);
+      glow.addColorStop(0, 'rgba(251, 191, 36, 0.38)');
+      glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(ln.x, ln.y, ln.size * 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.85)';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.4;
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = '#fbbf24';
+      ctx.beginPath();
+      ctx.roundRect(ln.x - ln.size * 0.65, ln.y - ln.size * 0.65, ln.size * 1.3, ln.size * 1.3, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderCatchSpectacle(
+    ctx: CanvasRenderingContext2D,
+    spec: CatchSpectacle,
+    nowMs: number,
+  ): void {
+    const p = Math.min(1, spec.elapsed / spec.duration);
+    const ease = 1 - Math.pow(1 - p, 3);
+    const scaleSize = 26 + ease * 46;
+    const alpha = 1 - Math.max(0, (p - 0.65) / 0.35);
+
+    ctx.save();
+    // 旋轉光陣殘影
+    ctx.translate(this.width / 2, this.height / 2);
+    ctx.rotate(spec.elapsed * 2.2);
+    ctx.strokeStyle = spec.fish.colors[0];
+    ctx.globalAlpha = alpha * 0.45;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 54 + ease * 72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    drawProceduralFish(
+      ctx,
+      this.width / 2,
+      this.height / 2 + (1 - ease) * 28,
+      -0.18 + Math.sin(p * Math.PI) * 0.14,
+      scaleSize,
+      spec.fish.colors,
+      nowMs * 0.015,
+      alpha,
+      spec.fish.rarity === 'mythic',
+      spec.fish.bodyType,
+      nowMs,
+    );
   }
 
   private renderThemeAmbience(
@@ -808,11 +1208,47 @@ export class CanvasEngine {
     const cy = this.height / 2;
     const r = this.arenaRadius;
     const sensor = getSensorStat();
-    const effectiveR = sensor.radius * fish.targetScale;
-    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * 0.45;
+    const stageShrink = this.getStageShrink();
+    const effectiveR = sensor.radius * fish.targetScale * stageShrink;
+    const rotSpeed = 0.45 + this.stageCurrent * 0.22;
+    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * rotSpeed;
     const inside = this.isInsideTarget(fish, effectiveR, rotation);
 
     ctx.save();
+
+    // #3 史詩 / 神話結界旋轉光陣
+    if (fish.rarity === 'mythic' || fish.rarity === 'epic') {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(nowMs * (fish.rarity === 'mythic' ? 0.0007 : -0.00045));
+      ctx.strokeStyle = fish.colors[0];
+      ctx.globalAlpha = fish.rarity === 'mythic' ? 0.24 : 0.14;
+      ctx.lineWidth = 1.4;
+      const sides = fish.rarity === 'mythic' ? 8 : 6;
+      const arrR = r * 1.16;
+      ctx.beginPath();
+      for (let i = 0; i <= sides; i++) {
+        const a = (i * Math.PI * 2) / sides;
+        const ax = Math.cos(a) * arrR;
+        const ay = Math.sin(a) * arrR;
+        if (i === 0) ctx.moveTo(ax, ay);
+        else ctx.lineTo(ax, ay);
+      }
+      ctx.stroke();
+      if (fish.rarity === 'mythic') {
+        ctx.beginPath();
+        for (let i = 0; i <= 4; i++) {
+          const a = (i * Math.PI * 2) / 4 + Math.PI / 4;
+          const ax = Math.cos(a) * arrR;
+          const ay = Math.sin(a) * arrR;
+          if (i === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 競技圓盤外圈
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -856,19 +1292,19 @@ export class CanvasEngine {
     traceTargetShape();
     ctx.fillStyle = inside ? 'rgba(34, 211, 238, 0.16)' : 'rgba(255, 255, 255, 0.035)';
     ctx.fill();
-    ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.36)';
-    ctx.lineWidth = inside ? 2.6 : 1.6;
+    ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = inside ? 2.6 : 1.7;
     ctx.shadowBlur = inside ? 18 : 6;
     ctx.shadowColor = fish.colors[0];
     ctx.stroke();
 
-    // 內部蓄力填充波紋（對所有特殊形狀皆直覺）
+    // 內部蓄力填充波紋
     if (this.holdProgress > 0) {
       ctx.save();
       traceTargetShape();
       ctx.clip();
       ctx.fillStyle = fish.colors[0];
-      ctx.globalAlpha = 0.15 + this.holdProgress * 0.28;
+      ctx.globalAlpha = 0.18 + this.holdProgress * 0.3;
       const fillH = effectiveR * 2.4 * this.holdProgress;
       ctx.fillRect(tx - effectiveR * 1.4, ty + effectiveR * 1.2 - fillH, effectiveR * 2.8, fillH);
       ctx.restore();
@@ -879,7 +1315,7 @@ export class CanvasEngine {
     if (this.holdProgress > 0) {
       const arcR =
         fish.targetShape === 'star' || fish.targetShape === 'oval' || fish.targetShape === 'diamond'
-          ? effectiveR * 1.24
+          ? effectiveR * 1.26
           : effectiveR + 6;
       ctx.beginPath();
       ctx.arc(tx, ty, arcR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.holdProgress);

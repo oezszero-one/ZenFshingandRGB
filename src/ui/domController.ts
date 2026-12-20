@@ -1,6 +1,7 @@
 import { BAITS } from '../data/baits';
 import { AMBIENT_OPTIONS, BGM_TRACKS } from '../data/bgm';
 import { CONFIG } from '../data/config';
+import { POND_DECORS } from '../data/decors';
 import { SPECIES, getSpeciesById } from '../data/species';
 import { POND_THEMES } from '../data/themes';
 import { UPGRADES } from '../data/upgrades';
@@ -20,6 +21,7 @@ import type {
   CaughtResult,
   FishingPhase,
   OfflineReward,
+  PondDecorId,
   PondThemeId,
   TabId,
   UpgradeKey,
@@ -36,6 +38,7 @@ export interface DomCallbacks {
   onSellCatch: () => void;
   onBuyUpgrade: (key: UpgradeKey) => void;
   onSelectOrBuyTheme: (themeId: PondThemeId) => void;
+  onToggleOrBuyDecor: (decorId: PondDecorId) => void;
   onResetSave: () => void;
   onToggleSfx: () => void;
   onToggleVibe: () => void;
@@ -118,6 +121,7 @@ export class DomController {
 
   public readonly upgradeList = $('upgradeList');
   public readonly themeGrid = $('themeGrid');
+  public readonly decorGrid = $('decorGrid');
   public readonly btnResetSave = $<HTMLButtonElement>('btnResetSave');
 
   public readonly catchModal = $('catchModal');
@@ -270,6 +274,13 @@ export class DomController {
       if (!target) return;
       const id = target.dataset.themeId as PondThemeId | undefined;
       if (id) this.cb.onSelectOrBuyTheme(id);
+    });
+
+    this.decorGrid.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-decor-id]');
+      if (!target) return;
+      const id = target.dataset.decorId as PondDecorId | undefined;
+      if (id) this.cb.onToggleOrBuyDecor(id);
     });
 
     this.btnKeepFish.addEventListener('click', () => this.cb.onKeepCatch());
@@ -677,6 +688,7 @@ export class DomController {
     this.renderDex();
     this.renderUpgrades();
     this.renderThemes();
+    this.renderDecors();
     persistSave();
   }
 
@@ -805,6 +817,38 @@ export class DomController {
           </div>
           <div class="text-[10px] text-cyan-300/90 px-1">${up.statLabel(lv)}</div>
         </div>
+      `;
+    }).join('');
+  }
+
+  private renderDecors(): void {
+    const save = getSave();
+    this.decorGrid.innerHTML = POND_DECORS.map((decor) => {
+      const unlocked = save.unlockedDecors.includes(decor.id);
+      const active = save.activeDecors.includes(decor.id);
+      const canAfford = save.coins >= decor.cost;
+
+      return `
+        <button
+          data-decor-id="${decor.id}"
+          class="glass-panel rounded-2xl p-2 text-center flex flex-col items-center gap-1 border transition active:scale-[0.97] ${
+            active ? 'border-emerald-400/60 shadow-[0_0_12px_rgba(52,211,153,0.18)]' : 'border-white/10'
+          }"
+        >
+          <span class="w-2.5 h-2.5 rounded-full" style="background:${decor.accent};box-shadow:0 0 8px ${decor.accent}"></span>
+          <span class="text-[11px] font-medium text-white truncate w-full">${decor.name}</span>
+          <span class="text-[10px] ${
+            active
+              ? 'text-emerald-300'
+              : unlocked
+                ? 'text-slate-400'
+                : canAfford
+                  ? 'text-amber-300'
+                  : 'text-slate-500'
+          }">
+            ${active ? '顯示中' : unlocked ? '已隱藏' : `${decor.cost}幣`}
+          </span>
+        </button>
       `;
     }).join('');
   }

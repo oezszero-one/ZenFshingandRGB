@@ -37,6 +37,8 @@ export function createDefaultSave(): SaveData {
     upgrades: { sensor: 0, pond: 0, feed: 0, autoFeed: 0 },
     unlockedThemes: ['midnight_ink'],
     activeTheme: 'midnight_ink',
+    unlockedDecors: ['lotus'],
+    activeDecors: ['lotus'],
     settings: {
       sfx: true,
       sfxVolume: 0.85,
@@ -83,6 +85,13 @@ export function loadSave(): SaveData {
             ? Array.from(new Set(['midnight_ink', ...parsed.unlockedThemes]))
             : def.unlockedThemes,
         activeTheme: parsed.activeTheme ?? def.activeTheme,
+        unlockedDecors:
+          Array.isArray(parsed.unlockedDecors) && parsed.unlockedDecors.length > 0
+            ? Array.from(new Set(['lotus', ...parsed.unlockedDecors]))
+            : def.unlockedDecors,
+        activeDecors: Array.isArray(parsed.activeDecors)
+          ? parsed.activeDecors
+          : def.activeDecors,
         settings: {
           ...def.settings,
           ...parsedSettings,

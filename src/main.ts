@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { BAITS } from './data/baits';
 import { CONFIG } from './data/config';
+import { POND_DECORS } from './data/decors';
 import { SPECIES } from './data/species';
 import { POND_THEMES } from './data/themes';
 import { UPGRADES } from './data/upgrades';
@@ -21,6 +22,7 @@ import type {
   Bait,
   CaughtResult,
   FishingPhase,
+  PondDecorId,
   PondThemeId,
   Rarity,
   Species,
@@ -209,6 +211,37 @@ const dom = new DomController({
     dom.updateAllUI();
     dom.showToast(`解鎖並套用：${theme.name}`);
   },
+  onToggleOrBuyDecor(decorId: PondDecorId) {
+    const save = getSave();
+    const decor = POND_DECORS.find((d) => d.id === decorId);
+    if (!decor) return;
+    if (save.unlockedDecors.includes(decorId)) {
+      const idx = save.activeDecors.indexOf(decorId);
+      if (idx !== -1) {
+        save.activeDecors.splice(idx, 1);
+        dom.showToast(`已隱藏景物：${decor.name}`);
+      } else {
+        save.activeDecors.push(decorId);
+        dom.showToast(`已顯示景物：${decor.name}`);
+      }
+      persistSave();
+      audio.playRipple();
+      dom.updateAllUI();
+      return;
+    }
+    if (save.coins < decor.cost) {
+      dom.showToast(`需要 ${decor.cost} 金幣才能解鎖`);
+      return;
+    }
+    save.coins -= decor.cost;
+    save.unlockedDecors.push(decorId);
+    save.activeDecors.push(decorId);
+    persistSave();
+    audio.playUpgrade();
+    triggerHaptic(save.settings.vibe, 'success', [30, 20, 45]);
+    dom.updateAllUI();
+    dom.showToast(`解鎖景物：${decor.name}`);
+  },
   onResetSave() {
     resetSave();
     audio.enabled = true;
@@ -285,8 +318,16 @@ const dom = new DomController({
 });
 
 const engine = new CanvasEngine(canvas, audio, gyro, {
-  onStageProgress(stage, total, holdPct) {
+  onStageProgress(stage, total, holdPct, scalePct) {
     dom.updateTelemetry(stage, total, holdPct);
+    if (currentFish && phase === 'REELING') {
+      dom.setFishingPhaseUI(
+        'REELING',
+        currentFish.name,
+        currentFish.driftLabel,
+        `${currentFish.targetShapeLabel} ${scalePct}%`,
+      );
+    }
   },
   onCatchComplete() {
     finishCatch();

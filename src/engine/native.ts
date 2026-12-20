@@ -24,6 +24,13 @@ function getCapacitorPlugins(): CapacitorGlobal['Plugins'] | undefined {
   return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor?.Plugins;
 }
 
+export function supportsWebVibration(): boolean {
+  return (
+    Boolean(getCapacitorPlugins()?.Haptics) ||
+    (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function')
+  );
+}
+
 export function triggerHaptic(
   enabled: boolean,
   style: HapticStyle,
@@ -54,6 +61,37 @@ export function triggerHaptic(
       navigator.vibrate(webPattern);
     } catch {
       // 部分瀏覽器不支援
+    }
+  }
+}
+
+/**
+ * 魚上鉤時的強烈震動提示（連震三段，避免單次短震無感）
+ */
+export function triggerBiteHaptic(enabled: boolean): void {
+  if (!enabled) return;
+
+  const haptics = getCapacitorPlugins()?.Haptics;
+  if (haptics) {
+    try {
+      void haptics.impact?.({ style: 'HEAVY' });
+      window.setTimeout(() => {
+        void haptics.impact?.({ style: 'HEAVY' });
+      }, 170);
+      window.setTimeout(() => {
+        void haptics.notification?.({ type: 'WARNING' });
+      }, 360);
+      return;
+    } catch {
+      // 降級回網頁 API
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate([180, 60, 240, 60, 180]);
+    } catch {
+      // iOS Safari 等環境不支援 Web Vibration
     }
   }
 }

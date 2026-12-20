@@ -62,6 +62,18 @@ export function drawProceduralFish(
     case 'bream':
       drawBream(c, size, wag, c0, c1, c2);
       break;
+    case 'lantern':
+      drawLantern(c, size, wag, phase, c0, c1, c2);
+      break;
+    case 'seahorse':
+      drawSeahorse(c, size, wag, phase, c0, c1, c2);
+      break;
+    case 'manta':
+      drawManta(c, size, wag, phase, c0, c1, c2);
+      break;
+    case 'dragon':
+      drawDragon(c, size, phase, c0, c1, c2);
+      break;
     case 'koi':
     default:
       drawKoi(c, size, wag, c0, c1, c2);
@@ -541,4 +553,228 @@ function drawWhale(
   c.stroke();
 
   drawEye(c, size * 0.62, -size * 0.22, size * 0.08);
+}
+
+function drawLantern(
+  c: CanvasRenderingContext2D,
+  size: number,
+  wag: number,
+  phase: number,
+  c0: string,
+  c1: string,
+  c2: string,
+): void {
+  // 圓胖燈籠魚身
+  c.beginPath();
+  c.ellipse(size * 0.08, 0, size * 0.72, size * 0.56, 0, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = c0;
+  c.stroke();
+
+  // 小尾鰭
+  c.beginPath();
+  c.moveTo(-size * 0.62, wag * 0.35);
+  c.lineTo(-size * 1.16, -size * 0.34 + wag * 1.1);
+  c.lineTo(-size * 1.16, size * 0.34 + wag * 1.1);
+  c.closePath();
+  c.strokeStyle = c1;
+  c.stroke();
+
+  // 額前釣燈長鬚
+  const bob = Math.sin(phase * 1.2) * size * 0.1;
+  c.beginPath();
+  c.moveTo(size * 0.55, -size * 0.3);
+  c.quadraticCurveTo(size * 0.95, -size * 0.85, size * 1.18, -size * 0.22 + bob);
+  c.strokeStyle = c1;
+  c.lineWidth = 1.6;
+  c.stroke();
+
+  // 發光月影燈球
+  c.beginPath();
+  c.arc(size * 1.18, -size * 0.22 + bob, size * 0.16, 0, Math.PI * 2);
+  c.fillStyle = c2;
+  c.shadowBlur = 22;
+  c.shadowColor = c2;
+  c.fill();
+  c.shadowBlur = 14;
+
+  drawEye(c, size * 0.45, -size * 0.14, size * 0.1);
+}
+
+function drawSeahorse(
+  c: CanvasRenderingContext2D,
+  size: number,
+  wag: number,
+  phase: number,
+  c0: string,
+  c1: string,
+  c2: string,
+): void {
+  // 優雅彎曲的 S 形海馬輪廓（橫向朝右游動）
+  c.beginPath();
+  c.moveTo(size * 0.96, -size * 0.08);
+  c.lineTo(size * 0.62, -size * 0.18);
+  c.quadraticCurveTo(size * 0.48, -size * 0.56, size * 0.05, -size * 0.42);
+  c.quadraticCurveTo(-size * 0.45, -size * 0.32, -size * 0.85, wag * 0.55);
+  c.quadraticCurveTo(-size * 1.18, size * 0.38 + wag, -size * 0.72, size * 0.52 + wag * 0.8);
+  c.quadraticCurveTo(-size * 0.48, size * 0.12, 0, size * 0.32);
+  c.quadraticCurveTo(size * 0.35, size * 0.38, size * 0.48, size * 0.08);
+  c.lineTo(size * 0.96, size * 0.06);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = c0;
+  c.stroke();
+
+  // 背鰭微顫
+  c.beginPath();
+  c.moveTo(size * 0.05, -size * 0.42);
+  c.quadraticCurveTo(-size * 0.12, -size * 0.8 + Math.sin(phase * 2) * 3, -size * 0.35, -size * 0.38);
+  c.strokeStyle = c1;
+  c.lineWidth = 1.6;
+  c.stroke();
+
+  // 竹節紋
+  c.strokeStyle = c2;
+  c.lineWidth = 1.1;
+  for (let i = -1; i <= 1; i++) {
+    c.beginPath();
+    c.moveTo(i * size * 0.24, -size * 0.24);
+    c.lineTo(i * size * 0.24, size * 0.2);
+    c.stroke();
+  }
+
+  drawEye(c, size * 0.44, -size * 0.22, size * 0.085);
+}
+
+function drawManta(
+  c: CanvasRenderingContext2D,
+  size: number,
+  wag: number,
+  phase: number,
+  c0: string,
+  c1: string,
+  c2: string,
+): void {
+  const flap = Math.sin(phase * 0.9) * size * 0.14;
+  // 寬大菱形蝠翼
+  c.beginPath();
+  c.moveTo(size * 0.78, 0);
+  c.quadraticCurveTo(size * 0.18, -size * 0.65, -size * 0.18, -size * 1.15 + flap);
+  c.quadraticCurveTo(-size * 0.42, -size * 0.38, -size * 0.7, 0);
+  c.quadraticCurveTo(-size * 0.42, size * 0.38, -size * 0.18, size * 1.15 - flap);
+  c.quadraticCurveTo(size * 0.18, size * 0.65, size * 0.78, 0);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = c0;
+  c.lineWidth = 2;
+  c.stroke();
+
+  // 前角頭鰭
+  c.beginPath();
+  c.moveTo(size * 0.72, -size * 0.22);
+  c.lineTo(size * 1.06, -size * 0.34);
+  c.moveTo(size * 0.72, size * 0.22);
+  c.lineTo(size * 1.06, size * 0.34);
+  c.strokeStyle = c1;
+  c.lineWidth = 1.6;
+  c.stroke();
+
+  // 細長鞭尾
+  c.beginPath();
+  c.moveTo(-size * 0.68, 0);
+  c.quadraticCurveTo(-size * 1.15, wag * 0.8, -size * 1.62, wag * 1.25);
+  c.strokeStyle = c1;
+  c.lineWidth = 1.5;
+  c.stroke();
+
+  // 對稱光紋
+  c.beginPath();
+  c.moveTo(size * 0.4, 0);
+  c.lineTo(-size * 0.45, 0);
+  c.moveTo(size * 0.1, -size * 0.32);
+  c.lineTo(-size * 0.15, -size * 0.78 + flap * 0.6);
+  c.moveTo(size * 0.1, size * 0.32);
+  c.lineTo(-size * 0.15, size * 0.78 - flap * 0.6);
+  c.strokeStyle = c2;
+  c.lineWidth = 1.2;
+  c.stroke();
+
+  drawEye(c, size * 0.56, -size * 0.24, size * 0.065);
+  drawEye(c, size * 0.56, size * 0.24, size * 0.065);
+}
+
+function drawDragon(
+  c: CanvasRenderingContext2D,
+  size: number,
+  phase: number,
+  c0: string,
+  c1: string,
+  c2: string,
+): void {
+  const segs = 12;
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < segs; i++) {
+    const t = i / (segs - 1);
+    const px = size * (0.95 - t * 2.65);
+    const py = Math.sin(phase - t * 5.0) * size * (0.12 + t * 0.24);
+    pts.push({ x: px, y: py });
+  }
+
+  // 外發光龍身
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.beginPath();
+  c.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i].x, pts[i].y);
+  c.strokeStyle = c1;
+  c.lineWidth = size * 0.42;
+  c.stroke();
+
+  c.strokeStyle = 'rgba(12, 16, 32, 0.85)';
+  c.lineWidth = size * 0.26;
+  c.stroke();
+
+  // 金光龍脊線
+  c.strokeStyle = c2;
+  c.lineWidth = 1.8;
+  c.stroke();
+
+  // 龍角與長鬚
+  const hx = pts[0].x;
+  const hy = pts[0].y;
+  c.strokeStyle = c2;
+  c.lineWidth = 1.6;
+  c.beginPath();
+  c.moveTo(hx - size * 0.06, hy - size * 0.16);
+  c.lineTo(hx - size * 0.42, hy - size * 0.56);
+  c.moveTo(hx - size * 0.06, hy + size * 0.16);
+  c.lineTo(hx - size * 0.42, hy + size * 0.56);
+  c.moveTo(hx + size * 0.22, hy - size * 0.08);
+  c.quadraticCurveTo(hx + size * 0.58, hy - size * 0.42, hx + size * 0.72, hy - size * 0.18);
+  c.moveTo(hx + size * 0.22, hy + size * 0.08);
+  c.quadraticCurveTo(hx + size * 0.58, hy + size * 0.42, hx + size * 0.72, hy + size * 0.18);
+  c.stroke();
+
+  // 龍頭
+  c.beginPath();
+  c.ellipse(hx + size * 0.08, hy, size * 0.34, size * 0.22, 0, 0, Math.PI * 2);
+  c.fillStyle = c0;
+  c.fill();
+  c.strokeStyle = c2;
+  c.lineWidth = 1.4;
+  c.stroke();
+
+  // 尾焰
+  const tx = pts[pts.length - 1].x;
+  const ty = pts[pts.length - 1].y;
+  c.beginPath();
+  c.moveTo(tx, ty);
+  c.lineTo(tx - size * 0.42, ty - size * 0.24);
+  c.lineTo(tx - size * 0.28, ty);
+  c.lineTo(tx - size * 0.42, ty + size * 0.24);
+  c.closePath();
+  c.fillStyle = c2;
+  c.fill();
+
+  drawEye(c, hx + size * 0.14, hy - size * 0.09, size * 0.075);
 }

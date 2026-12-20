@@ -40,7 +40,7 @@
             </div>
           </div>
 
-          <!-- 右：陀螺儀狀態徽章 + 三獨立開關 -->
+          <!-- 右：陀螺儀狀態徽章 + 快捷開關（音效 / 音樂設定 / 震動） -->
           <div class="flex items-center gap-1">
             <div id="gyroBadge" class="glass-panel rounded-full px-2 py-1.5 text-[10px] flex items-center gap-1 tabular-nums">
               <span id="gyroDot" class="w-1.5 h-1.5 rounded-full bg-fuchsia-400 shadow-[0_0_6px_#e879f9]"></span>
@@ -48,7 +48,7 @@
               <span id="gyroLiveVal" class="text-cyan-300/90">0°/0°</span>
             </div>
             <button id="btnAudioToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="音效開關" aria-label="音效開關">🔊</button>
-            <button id="btnNoiseToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="流水白噪音開關" aria-label="流水白噪音開關">🌊</button>
+            <button id="btnAudioSettings" class="glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="音樂、環境音與震動設定" aria-label="音樂、環境音與震動設定">🎵</button>
             <button id="btnVibeToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="震動開關" aria-label="震動開關">📳</button>
           </div>
         </div>
@@ -80,7 +80,7 @@
           </div>
 
           <div class="pointer-events-auto flex flex-col gap-2.5 mb-1">
-            <!-- IDLE 狀態：魚餌選擇 + 拋竿按鈕 -->
+            <!-- IDLE 狀態 -->
             <div id="fishingIdleUI" class="flex flex-col gap-2.5">
               <div class="glass-panel rounded-2xl p-3 flex items-center justify-between gap-2">
                 <button id="btnBaitPrev" class="w-8 h-8 rounded-full bg-white/5 border border-white/10 text-slate-200 active:scale-95 transition">‹</button>
@@ -147,16 +147,26 @@
         </section>
 
         <!-- ==================== TAB 3：圖鑑 ==================== -->
-        <section id="tabDex" class="hidden flex-1 flex flex-col pointer-events-auto overflow-y-auto no-scrollbar py-2 gap-3">
-          <div class="text-center">
-            <h2 class="text-lg font-light tracking-[0.3em] text-cyan-200">靈魚圖鑑</h2>
-            <div class="mt-1 flex items-center justify-center gap-3 text-[11px] text-slate-400">
-              <span>已收集 <strong id="dexCountText" class="text-cyan-300">1 / 12</strong> 種</span>
-              <span>•</span>
-              <span>異色光譜 <strong id="dexShinyCountText" class="text-fuchsia-300">0 / 12</strong></span>
+        <section id="tabDex" class="hidden flex-1 flex flex-col pointer-events-auto overflow-hidden my-1.5 rounded-3xl dex-backdrop">
+          <div class="px-3.5 pt-3 pb-2 border-b border-white/10 shrink-0">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-light tracking-[0.26em] text-cyan-200">靈魚圖鑑</h2>
+              <div class="flex items-center gap-2 text-[11px] text-slate-300 tabular-nums">
+                <span>收集 <strong id="dexCountText" class="text-cyan-300">1 / 18</strong></span>
+                <span class="text-white/20">|</span>
+                <span>異色 <strong id="dexShinyCountText" class="text-fuchsia-300">0 / 18</strong></span>
+              </div>
             </div>
+
+            <div class="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-300">
+              <span class="shrink-0">底色濃淡</span>
+              <input id="dexOpacitySlider" type="range" min="40" max="98" value="86" class="zen-slider flex-1 h-1.5" />
+              <span id="dexOpacityVal" class="w-8 text-right tabular-nums text-cyan-200">86%</span>
+            </div>
+            <div class="mt-1 text-[10px] text-slate-400">點擊已解鎖的魚種可檢視動態特寫、說明與取名</div>
           </div>
-          <div id="dexGrid" class="grid grid-cols-2 gap-2.5 pb-2"></div>
+
+          <div id="dexGrid" class="flex-1 overflow-y-auto no-scrollbar grid grid-cols-2 gap-2.5 p-2.5"></div>
         </section>
 
         <!-- ==================== TAB 4：工坊 ==================== -->
@@ -225,6 +235,118 @@
         <div class="grid grid-cols-2 gap-2.5 w-full mt-5">
           <button id="btnKeepFish" class="rgb-btn py-2.5 rounded-xl text-xs font-medium tracking-[0.16em] text-white">放入魚塘</button>
           <button id="btnSellFish" class="py-2.5 rounded-xl text-xs font-medium tracking-[0.12em] bg-amber-500/20 border border-amber-400/45 text-amber-200 active:scale-95 transition">出售 (+16 金幣)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 圖鑑動態詳情與取名彈窗 -->
+    <div id="dexDetailModal" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/82 backdrop-blur-md">
+      <div class="glass-panel w-full max-w-sm rounded-3xl p-4 flex flex-col gap-3 border border-white/15 relative overflow-hidden">
+        <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-amber-300"></div>
+
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <span id="dexDetailRarity" class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-cyan-300 border border-cyan-400/30">普通</span>
+            <span id="dexDetailShape" class="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-200 border border-white/10">○ 圓環</span>
+          </div>
+          <button id="btnCloseDexDetail" class="w-7 h-7 rounded-full bg-white/10 text-slate-200 text-xs flex items-center justify-center active:scale-95">✕</button>
+        </div>
+
+        <div class="relative w-full h-40 rounded-2xl bg-slate-950/80 border border-white/10 flex items-center justify-center overflow-hidden">
+          <canvas id="dexDetailCanvas" width="280" height="160" class="w-[280px] h-[160px]"></canvas>
+          <button id="btnToggleDetailShiny" class="hidden absolute bottom-2 right-2 px-2.5 py-1 rounded-full text-[10px] bg-fuchsia-500/25 border border-fuchsia-400/50 text-fuchsia-200 active:scale-95">
+            ✨ 檢視異色
+          </button>
+        </div>
+
+        <div class="text-center">
+          <h3 id="dexDetailName" class="text-lg font-medium tracking-[0.16em] text-white">墨韻霓虹鯉</h3>
+          <p id="dexDetailSubName" class="hidden text-[11px] text-cyan-300/80 mt-0.5"></p>
+        </div>
+
+        <p id="dexDetailLore" class="text-xs leading-relaxed text-slate-300 bg-white/5 rounded-xl p-2.5 border border-white/10"></p>
+
+        <div class="grid grid-cols-3 gap-1.5 text-center text-[10px] tabular-nums">
+          <div class="bg-white/5 rounded-xl py-1.5 px-1">
+            <div class="text-slate-400">漂移個性</div>
+            <div id="dexDetailDrift" class="text-slate-100 mt-0.5 font-medium">呼吸微漂</div>
+          </div>
+          <div class="bg-white/5 rounded-xl py-1.5 px-1">
+            <div class="text-slate-400">歷史最大</div>
+            <div id="dexDetailMaxSize" class="text-cyan-300 mt-0.5 font-medium">24.6cm</div>
+          </div>
+          <div class="bg-white/5 rounded-xl py-1.5 px-1">
+            <div class="text-slate-400">捕獲次數</div>
+            <div id="dexDetailCount" class="text-amber-300 mt-0.5 font-medium">1 次</div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5 pt-1 border-t border-white/10">
+          <label for="dexNicknameInput" class="text-[11px] text-slate-300">專屬暱稱（最多 12 字）</label>
+          <div class="flex gap-1.5">
+            <input
+              id="dexNicknameInput"
+              type="text"
+              maxlength="12"
+              placeholder="幫這隻靈魚取個名字..."
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
+            />
+            <button id="btnSaveNickname" class="rgb-btn px-3 py-2 rounded-xl text-[11px] font-medium text-white shrink-0">儲存</button>
+            <button id="btnClearNickname" class="px-2.5 py-2 rounded-xl bg-white/5 border border-white/15 text-[11px] text-slate-300 shrink-0 active:scale-95">清除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 音訊、BGM 與震動設定彈窗 -->
+    <div id="audioModal" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+      <div class="glass-panel w-full max-w-sm rounded-3xl p-4 flex flex-col gap-3.5 border border-white/15 relative overflow-hidden">
+        <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400"></div>
+
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-medium tracking-[0.22em] text-cyan-200">音訊與震動設定</h3>
+          <button id="btnCloseAudioModal" class="w-7 h-7 rounded-full bg-white/10 text-slate-200 text-xs flex items-center justify-center active:scale-95">✕</button>
+        </div>
+
+        <!-- 音效音量 -->
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-[11px] text-slate-300">
+            <span>釣魚音效音量</span>
+            <span id="sfxVolVal" class="tabular-nums text-cyan-300">85%</span>
+          </div>
+          <input id="sfxVolSlider" type="range" min="0" max="100" value="85" class="zen-slider w-full h-1.5" />
+        </div>
+
+        <!-- 環境音選擇 -->
+        <div class="flex flex-col gap-1.5">
+          <div class="text-[11px] text-slate-300">環境白噪音</div>
+          <div id="ambientChipGrid" class="grid grid-cols-4 gap-1.5"></div>
+        </div>
+
+        <!-- BGM 選擇 -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between text-[11px] text-slate-300">
+            <span>背景音樂 (BGM)</span>
+            <span id="bgmVolVal" class="tabular-nums text-cyan-300">45%</span>
+          </div>
+          <div id="bgmChipGrid" class="grid grid-cols-2 gap-1.5"></div>
+          <input id="bgmVolSlider" type="range" min="0" max="100" value="45" class="zen-slider w-full h-1.5 mt-0.5" />
+          <div id="customBgmRow" class="flex items-center justify-between gap-2 mt-0.5">
+            <span id="customBgmName" class="text-[10px] text-slate-400 truncate">可載入本機 MP3 / WAV / OGG 作為 BGM</span>
+            <button id="btnPickCustomBgm" class="shrink-0 px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[10px] active:scale-95">選擇音檔</button>
+            <input id="customBgmInput" type="file" accept="audio/*" class="hidden" />
+          </div>
+        </div>
+
+        <!-- 震動測試 -->
+        <div class="pt-2 border-t border-white/10 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-slate-300">上鉤震動提示</span>
+            <button id="btnTestBiteVibe" class="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-400/45 text-amber-200 text-[11px] active:scale-95">
+              測試上鉤震動
+            </button>
+          </div>
+          <p id="vibeSupportHint" class="text-[10px] text-slate-400 leading-snug"></p>
         </div>
       </div>
     </div>

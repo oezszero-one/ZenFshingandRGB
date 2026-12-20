@@ -22,7 +22,31 @@ export type FishBodyType =
   | 'eel'
   | 'nautilus'
   | 'arowana'
-  | 'whale';
+  | 'whale'
+  | 'lantern'
+  | 'seahorse'
+  | 'manta'
+  | 'dragon';
+
+export type TargetShape = 'circle' | 'oval' | 'diamond' | 'hexagon' | 'star';
+
+export type AmbientType = 'off' | 'stream' | 'rain' | 'deep';
+
+export type BgmTrackId = 'off' | 'zen_pentatonic' | 'night_cyber' | 'custom_local';
+
+export interface BgmTrack {
+  id: string;
+  name: string;
+  desc: string;
+  /** 若為未來放到 public/audio/*.mp3 的外部音檔，填入相對路徑例如 './audio/zen.mp3' */
+  url?: string;
+}
+
+export interface AmbientOption {
+  id: AmbientType;
+  name: string;
+  icon: string;
+}
 
 export type BaitId = 'rice' | 'algae' | 'stardust' | 'void';
 
@@ -51,7 +75,11 @@ export interface Species {
   bodyType: FishBodyType;
   driftPattern: DriftPattern;
   driftLabel: string;
+  targetShape: TargetShape;
+  targetShapeLabel: string;
+  targetScale: number;
   baitHint: string;
+  lore: string;
   stages: number;
   driftAmp: number;
   driftSpeed: number;
@@ -96,12 +124,18 @@ export interface DexRecord {
   count: number;
   maxSize: number;
   shiny: boolean;
+  nickname?: string;
 }
 
 export interface SettingsData {
   sfx: boolean;
-  noise: boolean;
+  sfxVolume: number;
+  noise: boolean; // 向下相容舊存檔
+  ambient: AmbientType;
+  bgm: string;
+  bgmVolume: number;
   vibe: boolean;
+  dexOpacity: number; // 0.4 ~ 0.98
 }
 
 export interface SaveData {
@@ -188,7 +222,7 @@ export interface FeedStat {
 }
 
 export interface AutoFeedStat {
-  intervalSec: number; // 0 means disabled
+  intervalSec: number;
   coinsPerFishPerHour: number;
   offlineBaitChancePerCycle: number;
 }

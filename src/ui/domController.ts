@@ -1,17 +1,22 @@
 import { BAITS } from '../data/baits';
+import { AMBIENT_OPTIONS, BGM_TRACKS } from '../data/bgm';
 import { CONFIG } from '../data/config';
 import { SPECIES, getSpeciesById } from '../data/species';
 import { POND_THEMES } from '../data/themes';
 import { UPGRADES } from '../data/upgrades';
 import { drawProceduralFish } from '../engine/fishRenderer';
+import { supportsWebVibration } from '../engine/native';
 import {
   getAutoFeedStat,
   getFeedStat,
   getPondCap,
   getSave,
+  getSpeciesDisplayName,
   persistSave,
+  setSpeciesNickname,
 } from '../store/save';
 import type {
+  AmbientType,
   CaughtResult,
   FishingPhase,
   OfflineReward,
@@ -33,8 +38,13 @@ export interface DomCallbacks {
   onSelectOrBuyTheme: (themeId: PondThemeId) => void;
   onResetSave: () => void;
   onToggleSfx: () => void;
-  onToggleNoise: () => void;
   onToggleVibe: () => void;
+  onSetSfxVolume: (vol: number) => void;
+  onSelectAmbient: (type: AmbientType) => void;
+  onSelectBgm: (trackId: string) => void;
+  onSetBgmVolume: (vol: number) => void;
+  onPickCustomBgmFile: (file: File) => void;
+  onTestBiteVibe: () => void;
   onSetZenMode: (on: boolean) => void;
   onBaitIndexChange: (nextIndex: number) => void;
 }
@@ -53,6 +63,11 @@ export class DomController {
   private feedCooldownUntil = 0;
   private baitIndex = 0;
 
+  // 圖鑑詳情動畫狀態
+  private detailSpeciesId: string | null = null;
+  private detailShowShiny = false;
+  private detailRafId: number | null = null;
+
   // 元素參照
   public readonly mainOverlay = $('mainOverlay');
   public readonly btnExitZen = $<HTMLButtonElement>('btnExitZen');
@@ -63,7 +78,7 @@ export class DomController {
   public readonly gyroModeText = $('gyroModeText');
   public readonly gyroLiveVal = $('gyroLiveVal');
   public readonly btnAudioToggle = $<HTMLButtonElement>('btnAudioToggle');
-  public readonly btnNoiseToggle = $<HTMLButtonElement>('btnNoiseToggle');
+  public readonly btnAudioSettings = $<HTMLButtonElement>('btnAudioSettings');
   public readonly btnVibeToggle = $<HTMLButtonElement>('btnVibeToggle');
   public readonly reelingBar = $('reelingBar');
   public readonly telStage = $('telStage');
@@ -97,6 +112,8 @@ export class DomController {
 
   public readonly dexCountText = $('dexCountText');
   public readonly dexShinyCountText = $('dexShinyCountText');
+  public readonly dexOpacitySlider = $<HTMLInputElement>('dexOpacitySlider');
+  public readonly dexOpacityVal = $('dexOpacityVal');
   public readonly dexGrid = $('dexGrid');
 
   public readonly upgradeList = $('upgradeList');
@@ -114,6 +131,38 @@ export class DomController {
   public readonly btnKeepFish = $<HTMLButtonElement>('btnKeepFish');
   public readonly btnSellFish = $<HTMLButtonElement>('btnSellFish');
   public readonly fishPreviewCanvas = $<HTMLCanvasElement>('fishPreviewCanvas');
+
+  // 圖鑑詳情彈窗
+  public readonly dexDetailModal = $('dexDetailModal');
+  public readonly dexDetailRarity = $('dexDetailRarity');
+  public readonly dexDetailShape = $('dexDetailShape');
+  public readonly btnCloseDexDetail = $<HTMLButtonElement>('btnCloseDexDetail');
+  public readonly dexDetailCanvas = $<HTMLCanvasElement>('dexDetailCanvas');
+  public readonly btnToggleDetailShiny = $<HTMLButtonElement>('btnToggleDetailShiny');
+  public readonly dexDetailName = $('dexDetailName');
+  public readonly dexDetailSubName = $('dexDetailSubName');
+  public readonly dexDetailLore = $('dexDetailLore');
+  public readonly dexDetailDrift = $('dexDetailDrift');
+  public readonly dexDetailMaxSize = $('dexDetailMaxSize');
+  public readonly dexDetailCount = $('dexDetailCount');
+  public readonly dexNicknameInput = $<HTMLInputElement>('dexNicknameInput');
+  public readonly btnSaveNickname = $<HTMLButtonElement>('btnSaveNickname');
+  public readonly btnClearNickname = $<HTMLButtonElement>('btnClearNickname');
+
+  // 音訊與震動設定彈窗
+  public readonly audioModal = $('audioModal');
+  public readonly btnCloseAudioModal = $<HTMLButtonElement>('btnCloseAudioModal');
+  public readonly sfxVolSlider = $<HTMLInputElement>('sfxVolSlider');
+  public readonly sfxVolVal = $('sfxVolVal');
+  public readonly ambientChipGrid = $('ambientChipGrid');
+  public readonly bgmChipGrid = $('bgmChipGrid');
+  public readonly bgmVolSlider = $<HTMLInputElement>('bgmVolSlider');
+  public readonly bgmVolVal = $('bgmVolVal');
+  public readonly customBgmName = $('customBgmName');
+  public readonly btnPickCustomBgm = $<HTMLButtonElement>('btnPickCustomBgm');
+  public readonly customBgmInput = $<HTMLInputElement>('customBgmInput');
+  public readonly btnTestBiteVibe = $<HTMLButtonElement>('btnTestBiteVibe');
+  public readonly vibeSupportHint = $('vibeSupportHint');
 
   public readonly offlineModal = $('offlineModal');
   public readonly offlineDuration = $('offlineDuration');
@@ -169,6 +218,46 @@ export class DomController {
       if (uid) this.cb.onSellPondFish(uid);
     });
 
+    this.dexGrid.addEventListener('click', (e) => {
+      const card = (e.target as HTMLElement).closest<HTMLElement>('[data-dex-species-id]');
+      if (!card) return;
+      const speciesId = card.dataset.dexSpeciesId;
+      if (speciesId) this.openDexDetail(speciesId);
+    });
+
+    this.dexOpacitySlider.addEventListener('input', () => {
+      const pct = Number(this.dexOpacitySlider.value);
+      const alpha = Math.max(0.4, Math.min(0.98, pct / 100));
+      getSave().settings.dexOpacity = alpha;
+      document.documentElement.style.setProperty('--dex-bg-alpha', alpha.toFixed(2));
+      this.dexOpacityVal.textContent = `${pct}%`;
+      persistSave();
+    });
+
+    this.btnCloseDexDetail.addEventListener('click', () => this.closeDexDetail());
+    this.dexDetailModal.addEventListener('click', (e) => {
+      if (e.target === this.dexDetailModal) this.closeDexDetail();
+    });
+    this.btnToggleDetailShiny.addEventListener('click', () => {
+      this.detailShowShiny = !this.detailShowShiny;
+      this.btnToggleDetailShiny.textContent = this.detailShowShiny ? '○ 檢視原色' : '✨ 檢視異色';
+    });
+    this.btnSaveNickname.addEventListener('click', () => {
+      if (!this.detailSpeciesId) return;
+      setSpeciesNickname(this.detailSpeciesId, this.dexNicknameInput.value);
+      this.refreshDexDetailText();
+      this.updateAllUI();
+      this.showToast('已儲存靈魚暱稱');
+    });
+    this.btnClearNickname.addEventListener('click', () => {
+      if (!this.detailSpeciesId) return;
+      this.dexNicknameInput.value = '';
+      setSpeciesNickname(this.detailSpeciesId, '');
+      this.refreshDexDetailText();
+      this.updateAllUI();
+      this.showToast('已恢復靈魚原名');
+    });
+
     this.upgradeList.addEventListener('click', (e) => {
       const target = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-upgrade-key]');
       if (!target) return;
@@ -187,8 +276,53 @@ export class DomController {
     this.btnSellFish.addEventListener('click', () => this.cb.onSellCatch());
 
     this.btnAudioToggle.addEventListener('click', () => this.cb.onToggleSfx());
-    this.btnNoiseToggle.addEventListener('click', () => this.cb.onToggleNoise());
+    this.btnAudioSettings.addEventListener('click', () => this.openAudioModal());
+    this.btnCloseAudioModal.addEventListener('click', () => this.closeAudioModal());
+    this.audioModal.addEventListener('click', (e) => {
+      if (e.target === this.audioModal) this.closeAudioModal();
+    });
     this.btnVibeToggle.addEventListener('click', () => this.cb.onToggleVibe());
+
+    this.sfxVolSlider.addEventListener('input', () => {
+      const pct = Number(this.sfxVolSlider.value);
+      this.sfxVolVal.textContent = `${pct}%`;
+      this.cb.onSetSfxVolume(pct / 100);
+    });
+    this.bgmVolSlider.addEventListener('input', () => {
+      const pct = Number(this.bgmVolSlider.value);
+      this.bgmVolVal.textContent = `${pct}%`;
+      this.cb.onSetBgmVolume(pct / 100);
+    });
+    this.ambientChipGrid.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-ambient-id]');
+      if (!btn) return;
+      const id = btn.dataset.ambientId as AmbientType | undefined;
+      if (id) {
+        this.cb.onSelectAmbient(id);
+        this.renderAudioModalControls();
+      }
+    });
+    this.bgmChipGrid.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bgm-id]');
+      if (!btn) return;
+      const id = btn.dataset.bgmId;
+      if (!id) return;
+      if (id === 'custom_local') {
+        this.customBgmInput.click();
+        return;
+      }
+      this.cb.onSelectBgm(id);
+      this.renderAudioModalControls();
+    });
+    this.btnPickCustomBgm.addEventListener('click', () => this.customBgmInput.click());
+    this.customBgmInput.addEventListener('change', () => {
+      const file = this.customBgmInput.files?.[0];
+      if (!file) return;
+      this.cb.onPickCustomBgmFile(file);
+      this.customBgmName.textContent = `已載入：${file.name}`;
+      this.renderAudioModalControls();
+    });
+    this.btnTestBiteVibe.addEventListener('click', () => this.cb.onTestBiteVibe());
 
     this.btnClaimOffline.addEventListener('click', () => {
       this.offlineModal.classList.add('hidden');
@@ -230,7 +364,12 @@ export class DomController {
     this.updateAllUI();
   }
 
-  setFishingPhaseUI(phase: FishingPhase, fishName?: string, driftLabel?: string): void {
+  setFishingPhaseUI(
+    phase: FishingPhase,
+    fishName?: string,
+    driftLabel?: string,
+    targetShapeLabel?: string,
+  ): void {
     this.fishingTitle.classList.toggle('opacity-20', phase === 'REELING');
     this.fishingIdleUI.classList.toggle('hidden', phase !== 'IDLE');
     this.fishingWaitUI.classList.toggle('hidden', phase !== 'WAITING');
@@ -238,7 +377,8 @@ export class DomController {
     this.reelingBar.classList.toggle('hidden', phase !== 'REELING');
 
     if (phase === 'REELING' && fishName) {
-      this.reelHintMain.textContent = `${fishName} ・ ${driftLabel ?? '動態平衡'}`;
+      const shapePart = targetShapeLabel ? ` ・ ${targetShapeLabel}` : '';
+      this.reelHintMain.textContent = `${fishName} ・ ${driftLabel ?? '動態平衡'}${shapePart}`;
     }
   }
 
@@ -277,6 +417,145 @@ export class DomController {
       this.btnFeedPond.disabled = false;
       this.feedBtnText.textContent = '撒下基礎飼料 (餵魚)';
     }
+  }
+
+  private openAudioModal(): void {
+    this.renderAudioModalControls();
+    this.audioModal.classList.remove('hidden');
+    this.audioModal.classList.add('flex');
+  }
+
+  private closeAudioModal(): void {
+    this.audioModal.classList.add('hidden');
+    this.audioModal.classList.remove('flex');
+  }
+
+  private renderAudioModalControls(): void {
+    const save = getSave();
+    const sfxPct = Math.round((save.settings.sfxVolume ?? 0.85) * 100);
+    const bgmPct = Math.round((save.settings.bgmVolume ?? 0.45) * 100);
+    this.sfxVolSlider.value = String(sfxPct);
+    this.sfxVolVal.textContent = `${sfxPct}%`;
+    this.bgmVolSlider.value = String(bgmPct);
+    this.bgmVolVal.textContent = `${bgmPct}%`;
+
+    this.ambientChipGrid.innerHTML = AMBIENT_OPTIONS.map(
+      (opt) => `
+        <button data-ambient-id="${opt.id}" class="chip-btn py-1.5 rounded-xl text-[11px] flex flex-col items-center gap-0.5 ${
+          save.settings.ambient === opt.id ? 'active' : ''
+        }">
+          <span>${opt.icon}</span>
+          <span>${opt.name}</span>
+        </button>
+      `,
+    ).join('');
+
+    this.bgmChipGrid.innerHTML = BGM_TRACKS.map(
+      (tr) => `
+        <button data-bgm-id="${tr.id}" class="chip-btn py-2 px-2.5 rounded-xl text-left flex flex-col gap-0.5 ${
+          save.settings.bgm === tr.id ? 'active' : ''
+        }">
+          <span class="text-[11px] font-medium">${tr.name}</span>
+          <span class="text-[9px] text-slate-400 truncate">${tr.desc}</span>
+        </button>
+      `,
+    ).join('');
+
+    this.vibeSupportHint.textContent = supportsWebVibration()
+      ? '此裝置支援網頁震動回饋，上鉤時將觸發強烈三段震動＋邊緣閃光。'
+      : '偵測到目前瀏覽器不支援網頁震動（例如 iOS Safari），已啟用上鉤雙響鐘鳴＋邊緣閃光提示；未來打包為 Capacitor App 後將自動啟用 iPhone Taptic Engine。';
+  }
+
+  private openDexDetail(speciesId: string): void {
+    const save = getSave();
+    const rec = save.dex[speciesId];
+    if (!rec) return;
+    const sp = getSpeciesById(speciesId);
+    this.detailSpeciesId = speciesId;
+    this.detailShowShiny = !!rec.shiny;
+
+    this.dexDetailRarity.textContent = sp.rarityLabel;
+    this.dexDetailShape.textContent = sp.targetShapeLabel;
+    this.dexDetailLore.textContent = sp.lore;
+    this.dexDetailDrift.textContent = sp.driftLabel;
+    this.dexDetailMaxSize.textContent = `${Number(rec.maxSize).toFixed(1)}cm`;
+    this.dexDetailCount.textContent = `${rec.count} 次`;
+    this.dexNicknameInput.value = rec.nickname ?? '';
+
+    this.btnToggleDetailShiny.classList.toggle('hidden', !rec.shiny);
+    if (rec.shiny) {
+      this.btnToggleDetailShiny.textContent = this.detailShowShiny ? '○ 檢視原色' : '✨ 檢視異色';
+    }
+
+    this.refreshDexDetailText();
+    this.dexDetailModal.classList.remove('hidden');
+    this.dexDetailModal.classList.add('flex');
+    this.startDexDetailAnimation();
+  }
+
+  private refreshDexDetailText(): void {
+    if (!this.detailSpeciesId) return;
+    const sp = getSpeciesById(this.detailSpeciesId);
+    const rec = getSave().dex[this.detailSpeciesId];
+    const nick = rec?.nickname?.trim();
+    if (nick) {
+      this.dexDetailName.textContent = nick;
+      this.dexDetailSubName.textContent = sp.name;
+      this.dexDetailSubName.classList.remove('hidden');
+    } else {
+      this.dexDetailName.textContent = sp.name;
+      this.dexDetailSubName.classList.add('hidden');
+    }
+  }
+
+  private startDexDetailAnimation(): void {
+    if (this.detailRafId !== null) cancelAnimationFrame(this.detailRafId);
+    const ctx = this.dexDetailCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const animate = (now: number) => {
+      if (!this.detailSpeciesId) return;
+      const sp = getSpeciesById(this.detailSpeciesId);
+      const w = this.dexDetailCanvas.width;
+      const h = this.dexDetailCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // 背景微光水波
+      const grad = ctx.createRadialGradient(w / 2, h / 2, 12, w / 2, h / 2, 130);
+      grad.addColorStop(0, 'rgba(34, 211, 238, 0.14)');
+      grad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      const swimY = h / 2 + Math.sin(now * 0.0022) * 8;
+      const tilt = Math.cos(now * 0.0022) * 0.08;
+      drawProceduralFish(
+        ctx,
+        w / 2 + 8,
+        swimY,
+        tilt,
+        52,
+        sp.colors,
+        now * 0.0055,
+        1,
+        this.detailShowShiny,
+        sp.bodyType,
+        now,
+      );
+
+      this.detailRafId = requestAnimationFrame(animate);
+    };
+    this.detailRafId = requestAnimationFrame(animate);
+  }
+
+  private closeDexDetail(): void {
+    this.detailSpeciesId = null;
+    if (this.detailRafId !== null) {
+      cancelAnimationFrame(this.detailRafId);
+      this.detailRafId = null;
+    }
+    this.dexDetailModal.classList.add('hidden');
+    this.dexDetailModal.classList.remove('flex');
   }
 
   showCatchModal(result: CaughtResult): void {
@@ -359,8 +638,16 @@ export class DomController {
     this.hudCoins.textContent = String(save.coins);
     this.hudPondCap.textContent = `${save.pond.length}/${getPondCap()}`;
     this.btnAudioToggle.classList.toggle('off', !save.settings.sfx);
-    this.btnNoiseToggle.classList.toggle('off', !save.settings.noise);
     this.btnVibeToggle.classList.toggle('off', !save.settings.vibe);
+
+    // 同步圖鑑底色透明度
+    const opacityPct = Math.round((save.settings.dexOpacity ?? 0.86) * 100);
+    document.documentElement.style.setProperty(
+      '--dex-bg-alpha',
+      (save.settings.dexOpacity ?? 0.86).toFixed(2),
+    );
+    this.dexOpacitySlider.value = String(opacityPct);
+    this.dexOpacityVal.textContent = `${opacityPct}%`;
 
     // 魚餌
     const bait = BAITS[this.baitIndex];
@@ -402,12 +689,13 @@ export class DomController {
     this.pondRoster.innerHTML = save.pond
       .map((item) => {
         const sp = getSpeciesById(item.speciesId);
+        const displayName = getSpeciesDisplayName(item.speciesId);
         const dotColor = item.isShiny ? '#e879f9' : sp.colors[0];
         return `
           <div class="shrink-0 w-36 rounded-xl bg-slate-900/75 border ${item.isShiny ? 'border-fuchsia-400/50' : 'border-white/10'} p-2 flex flex-col justify-between gap-1.5">
             <div class="flex items-center gap-1.5">
               <span class="w-2 h-2 rounded-full shrink-0" style="background:${dotColor};box-shadow:0 0 8px ${dotColor}"></span>
-              <span class="text-xs font-medium text-slate-100 truncate">${item.isShiny ? '✨' : ''}${sp.name}</span>
+              <span class="text-xs font-medium text-slate-100 truncate">${item.isShiny ? '✨' : ''}${displayName}</span>
             </div>
             <div class="flex items-center justify-between text-[10px] text-slate-400">
               <span>${item.size} cm</span>
@@ -432,33 +720,39 @@ export class DomController {
       const rec = save.dex[sp.id];
       if (!rec) {
         return `
-          <div class="glass-panel rounded-2xl p-3 flex flex-col justify-between gap-2 opacity-65">
+          <div class="rounded-2xl p-3 bg-slate-900/70 border border-white/10 flex flex-col justify-between gap-2 opacity-75">
             <div class="flex items-center justify-between">
               <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400">${sp.rarityLabel}</span>
-              <span class="text-xs text-slate-600">???</span>
+              <span class="text-xs text-slate-500">???</span>
             </div>
             <div class="py-3 text-center">
-              <div class="text-lg tracking-widest text-slate-600 font-light">? ? ?</div>
-              <div class="text-[10px] text-slate-500 mt-1">推薦：${sp.baitHint}</div>
+              <div class="text-lg tracking-widest text-slate-500 font-light">? ? ?</div>
+              <div class="text-[10px] text-slate-400 mt-1">推薦：${sp.baitHint}</div>
             </div>
           </div>
         `;
       }
+      const displayName = rec.nickname?.trim() ? rec.nickname.trim() : sp.name;
       return `
-        <div class="glass-panel rounded-2xl p-2.5 flex flex-col justify-between gap-1 border ${rec.shiny ? 'border-fuchsia-400/45' : 'border-white/10'}">
-          <div class="flex items-center justify-between gap-1">
+        <button
+          data-dex-species-id="${sp.id}"
+          class="text-left rounded-2xl p-2.5 bg-slate-900/80 flex flex-col justify-between gap-1 border active:scale-[0.98] transition ${
+            rec.shiny ? 'border-fuchsia-400/55' : 'border-white/12'
+          }"
+        >
+          <div class="flex items-center justify-between gap-1 w-full">
             <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-cyan-300 border border-cyan-400/25">${sp.rarityLabel}</span>
-            ${rec.shiny ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/40">✨異色</span>` : `<span class="text-[10px] text-slate-400">${sp.driftLabel}</span>`}
+            ${rec.shiny ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/40">✨異色</span>` : `<span class="text-[10px] text-slate-300">${sp.targetShapeLabel}</span>`}
           </div>
-          <div class="flex items-center justify-center h-12 my-0.5">
+          <div class="flex items-center justify-center h-12 my-0.5 w-full">
             <canvas class="dex-mini-canvas" data-species-id="${sp.id}" data-shiny="${rec.shiny ? '1' : '0'}" width="110" height="48"></canvas>
           </div>
-          <div class="text-xs font-medium text-white truncate text-center">${sp.name}</div>
-          <div class="pt-1 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-            <span>最大 <strong class="text-slate-200">${Number(rec.maxSize).toFixed(1)}cm</strong></span>
+          <div class="text-xs font-medium text-white truncate text-center w-full">${displayName}</div>
+          <div class="pt-1 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-300 tabular-nums w-full">
+            <span>最大 <strong class="text-slate-100">${Number(rec.maxSize).toFixed(1)}cm</strong></span>
             <span>捕獲 <strong class="text-cyan-300">${rec.count}</strong></span>
           </div>
-        </div>
+        </button>
       `;
     }).join('');
 

@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+:root {
+  --dex-bg-alpha: 0.86;
+}
+
 @layer base {
   html,
   body {
@@ -35,6 +39,13 @@
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
 }
 
+.dex-backdrop {
+  background: rgba(4, 8, 18, var(--dex-bg-alpha));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
 .rgb-btn {
   background: linear-gradient(135deg, rgba(34, 211, 238, 0.24), rgba(129, 140, 248, 0.24), rgba(232, 121, 249, 0.24));
   border: 1px solid rgba(34, 211, 238, 0.45);
@@ -58,6 +69,20 @@
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
 }
 
+.chip-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  transition: all 0.15s ease;
+}
+
+.chip-btn.active {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #cffafe;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.2);
+}
+
 .icon-toggle.off {
   opacity: 0.42;
   filter: grayscale(0.8);
@@ -78,4 +103,8 @@
 
 .safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+input[type='range'].zen-slider {
+  accent-color: #22d3ee;
 }

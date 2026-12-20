@@ -1,4 +1,5 @@
 import { CONFIG, SAVE_KEY } from '../data/config';
+import { getSpeciesById } from '../data/species';
 import { getThemeById } from '../data/themes';
 import {
   AUTO_FEED_LEVELS,
@@ -7,6 +8,7 @@ import {
   SENSOR_LEVELS,
 } from '../data/upgrades';
 import type {
+  AmbientType,
   AutoFeedStat,
   BaitId,
   FeedStat,
@@ -35,7 +37,16 @@ export function createDefaultSave(): SaveData {
     upgrades: { sensor: 0, pond: 0, feed: 0, autoFeed: 0 },
     unlockedThemes: ['midnight_ink'],
     activeTheme: 'midnight_ink',
-    settings: { sfx: true, noise: false, vibe: true },
+    settings: {
+      sfx: true,
+      sfxVolume: 0.85,
+      noise: false,
+      ambient: 'off',
+      bgm: 'off',
+      bgmVolume: 0.45,
+      vibe: true,
+      dexOpacity: 0.86,
+    },
     lastActiveAt: Date.now(),
   };
 }
@@ -52,6 +63,14 @@ export function loadSave(): SaveData {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SaveData>;
+      const parsedSettings = parsed.settings ?? ({} as Partial<SaveData['settings']>);
+      const migratedAmbient: AmbientType =
+        parsedSettings.ambient ?? (parsedSettings.noise ? 'stream' : 'off');
+      const clampedOpacity =
+        typeof parsedSettings.dexOpacity === 'number'
+          ? Math.max(0.4, Math.min(0.98, parsedSettings.dexOpacity))
+          : def.settings.dexOpacity;
+
       currentSave = {
         ...def,
         ...parsed,
@@ -64,7 +83,22 @@ export function loadSave(): SaveData {
             ? Array.from(new Set(['midnight_ink', ...parsed.unlockedThemes]))
             : def.unlockedThemes,
         activeTheme: parsed.activeTheme ?? def.activeTheme,
-        settings: { ...def.settings, ...(parsed.settings ?? {}) },
+        settings: {
+          ...def.settings,
+          ...parsedSettings,
+          ambient: migratedAmbient,
+          noise: migratedAmbient !== 'off',
+          sfxVolume:
+            typeof parsedSettings.sfxVolume === 'number'
+              ? Math.max(0, Math.min(1, parsedSettings.sfxVolume))
+              : def.settings.sfxVolume,
+          bgm: typeof parsedSettings.bgm === 'string' ? parsedSettings.bgm : def.settings.bgm,
+          bgmVolume:
+            typeof parsedSettings.bgmVolume === 'number'
+              ? Math.max(0, Math.min(1, parsedSettings.bgmVolume))
+              : def.settings.bgmVolume,
+          dexOpacity: clampedOpacity,
+        },
         lastActiveAt:
           typeof parsed.lastActiveAt === 'number' ? parsed.lastActiveAt : Date.now(),
       };
@@ -93,6 +127,24 @@ export function resetSave(): SaveData {
   currentSave = createDefaultSave();
   persistSave();
   return currentSave;
+}
+
+export function setSpeciesNickname(speciesId: string, nickname: string): void {
+  const rec = currentSave.dex[speciesId];
+  if (!rec) return;
+  const trimmed = nickname.trim().slice(0, 12);
+  if (trimmed) {
+    rec.nickname = trimmed;
+  } else {
+    delete rec.nickname;
+  }
+  persistSave();
+}
+
+export function getSpeciesDisplayName(speciesId: string): string {
+  const rec = currentSave.dex[speciesId];
+  if (rec?.nickname?.trim()) return rec.nickname.trim();
+  return getSpeciesById(speciesId).name;
 }
 
 export function getSensorStat(): SensorStat {
@@ -140,7 +192,6 @@ export function claimOfflineRewards(): OfflineReward | null {
     Math.round(currentSave.pond.length * autoStat.coinsPerFishPerHour * hours),
   );
 
-  // 每 15 分鐘視為 1 次離線自動萃取週期（上限 32 次）
   const cycles = Math.min(32, Math.floor(clampedSec / 900));
   const feedStat = getFeedStat();
   const baits: Partial<Record<Exclude<BaitId, 'rice'>, number>> = {};

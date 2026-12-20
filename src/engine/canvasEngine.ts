@@ -17,6 +17,7 @@ import type {
   Species,
   SwimFish,
   TabId,
+  TargetShape,
 } from '../types/game';
 import type { ZenAudio } from './audio';
 import { drawProceduralFish } from './fishRenderer';
@@ -33,11 +34,72 @@ interface AmbientParticle {
   hue: number;
 }
 
+interface Point2D {
+  x: number;
+  y: number;
+}
+
 export interface CanvasCallbacks {
   onStageProgress: (stage: number, total: number, holdPct: number) => void;
   onCatchComplete: () => void;
   onTiltUpdate: (degX: number, degY: number) => void;
   onBaitDropped: () => void;
+}
+
+function getPolygonPoints(shape: TargetShape, radius: number, rotation: number): Point2D[] {
+  const pts: Point2D[] = [];
+  if (shape === 'diamond') {
+    const raw: Point2D[] = [
+      { x: 0, y: -radius * 1.15 },
+      { x: radius * 0.88, y: 0 },
+      { x: 0, y: radius * 1.15 },
+      { x: -radius * 0.88, y: 0 },
+    ];
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
+    for (const p of raw) {
+      pts.push({ x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos });
+    }
+  } else if (shape === 'hexagon') {
+    for (let i = 0; i < 6; i++) {
+      const a = rotation + (i * Math.PI) / 3;
+      pts.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius });
+    }
+  } else if (shape === 'star') {
+    const spikes = 5;
+    const outerR = radius * 1.18;
+    const innerR = radius * 0.58;
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = rotation - Math.PI / 2 + (i * Math.PI) / spikes;
+      pts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+    }
+  }
+  return pts;
+}
+
+function pointInPolygon(px: number, py: number, poly: Point2D[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function tracePolygon(ctx: CanvasRenderingContext2D, cx: number, cy: number, poly: Point2D[]): void {
+  if (poly.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(cx + poly[0].x, cy + poly[0].y);
+  for (let i = 1; i < poly.length; i++) {
+    ctx.lineTo(cx + poly[i].x, cy + poly[i].y);
+  }
+  ctx.closePath();
 }
 
 export class CanvasEngine {
@@ -75,6 +137,7 @@ export class CanvasEngine {
   private lastVibeMs = 0;
   private waitRippleTimer = 0;
   private autoFeedAccum = 0;
+  private biteFlashAlpha = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -144,10 +207,11 @@ export class CanvasEngine {
     this.dotTrail = [];
     this.holdProgress = 0;
     this.reelElapsed = 0;
+    this.biteFlashAlpha = 0.85;
     this.phase = 'REELING';
 
-    this.spawnRipple(this.width / 2, this.height / 2, 230, fish.colors[0], 3.2);
-    this.spawnRipple(this.width / 2, this.height / 2, 160, fish.colors[1] ?? fish.colors[0], 2);
+    this.spawnRipple(this.width / 2, this.height / 2, 240, fish.colors[0], 3.4);
+    this.spawnRipple(this.width / 2, this.height / 2, 170, fish.colors[1] ?? fish.colors[0], 2.2);
     this.spawnTargetRing();
     this.callbacks.onStageProgress(1, this.stageTotal, 0);
   }
@@ -221,10 +285,36 @@ export class CanvasEngine {
     this.floatTexts.push({ x, y, text, color, life: 1.0 });
   }
 
+  private isInsideTarget(fish: Species, effectiveR: number, rotation: number): boolean {
+    const dx = this.dotX - this.targetX;
+    const dy = this.dotY - this.targetY;
+
+    if (fish.targetShape === 'circle') {
+      return Math.hypot(dx, dy) <= effectiveR;
+    }
+
+    if (fish.targetShape === 'oval') {
+      const cos = Math.cos(-rotation);
+      const sin = Math.sin(-rotation);
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      const rx = effectiveR * 1.18;
+      const ry = effectiveR * 0.7;
+      return (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry) <= 1;
+    }
+
+    const poly = getPolygonPoints(fish.targetShape, effectiveR, rotation);
+    return pointInPolygon(dx, dy, poly);
+  }
+
   update(dt: number, nowMs: number): void {
     const save = getSave();
     const feedStat = getFeedStat();
     const autoStat = getAutoFeedStat();
+
+    if (this.biteFlashAlpha > 0) {
+      this.biteFlashAlpha = Math.max(0, this.biteFlashAlpha - dt * 1.9);
+    }
 
     // 1. 自動靈餵計時（在魚塘頁面生效）
     if (this.activeTab === 'pond' && autoStat.intervalSec > 0 && save.pond.length > 0) {
@@ -235,7 +325,7 @@ export class CanvasEngine {
       }
     }
 
-    // 2. 更新環境粒子
+    // 2. 環境粒子
     for (const p of this.ambients) {
       p.phase += dt * 1.3;
       p.x += (p.vx + Math.sin(p.phase) * 8) * dt;
@@ -248,7 +338,7 @@ export class CanvasEngine {
       if (p.x > this.width + 16) p.x = -16;
     }
 
-    // 3. 更新漣漪
+    // 3. 漣漪
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
       rp.r += (rp.maxR - rp.r) * 2.8 * dt + 22 * dt;
@@ -258,7 +348,7 @@ export class CanvasEngine {
       }
     }
 
-    // 4. 更新餌光球與浮動文字
+    // 4. 餌光球與浮動文字
     for (let i = this.baitOrbs.length - 1; i >= 0; i--) {
       const orb = this.baitOrbs[i];
       orb.y -= 28 * dt;
@@ -273,7 +363,7 @@ export class CanvasEngine {
       if (ft.life <= 0) this.floatTexts.splice(i, 1);
     }
 
-    // 5. 更新魚塘游動魚群
+    // 5. 魚塘游動魚群
     if (this.attractPoint && nowMs > this.attractPoint.until) {
       this.attractPoint = null;
     }
@@ -342,14 +432,12 @@ export class CanvasEngine {
         f.y += Math.sin(f.angle) * (f.speed * 52) * dt;
       }
 
-      // 柔和邊界迴轉
       const margin = 52;
       if (f.x < margin || f.x > this.width - margin || f.y < 88 || f.y > this.height - 130) {
         const desired = Math.atan2(this.height * 0.45 - f.y, this.width / 2 - f.x);
         this.steerAngleOnly(f, desired, 2.2 * dt);
       }
 
-      // 尾跡紀錄
       f.trail.push({ x: f.x, y: f.y });
       if (f.trail.length > 16) f.trail.shift();
     }
@@ -450,8 +538,9 @@ export class CanvasEngine {
     if (this.dotTrail.length > 14) this.dotTrail.shift();
 
     const sensor = getSensorStat();
-    const distToTarget = Math.hypot(this.dotX - this.targetX, this.dotY - this.targetY);
-    const inside = distToTarget <= sensor.radius;
+    const effectiveR = sensor.radius * fish.targetScale;
+    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * 0.45;
+    const inside = this.isInsideTarget(fish, effectiveR, rotation);
 
     if (inside) {
       this.holdProgress = Math.min(1, this.holdProgress + dt / sensor.hold);
@@ -603,6 +692,18 @@ export class CanvasEngine {
     } else if (this.activeTab === 'fishing' && this.phase === 'REELING' && this.currentFish) {
       this.renderReelingArena(ctx, this.currentFish, nowMs);
     }
+
+    // 7. 上鉤邊緣閃光提示（輔助 iOS 等無網頁震動裝置）
+    if (this.biteFlashAlpha > 0 && this.currentFish) {
+      ctx.save();
+      ctx.strokeStyle = this.currentFish.colors[0];
+      ctx.globalAlpha = this.biteFlashAlpha * 0.7;
+      ctx.lineWidth = 14;
+      ctx.shadowBlur = 28;
+      ctx.shadowColor = this.currentFish.colors[0];
+      ctx.strokeRect(0, 0, this.width, this.height);
+      ctx.restore();
+    }
   }
 
   private renderThemeAmbience(
@@ -707,6 +808,9 @@ export class CanvasEngine {
     const cy = this.height / 2;
     const r = this.arenaRadius;
     const sensor = getSensorStat();
+    const effectiveR = sensor.radius * fish.targetScale;
+    const rotation = fish.targetShape === 'circle' ? 0 : this.reelElapsed * 0.45;
+    const inside = this.isInsideTarget(fish, effectiveR, rotation);
 
     ctx.save();
     // 競技圓盤外圈
@@ -734,32 +838,51 @@ export class CanvasEngine {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 目標光環
+    // 目標特殊形狀光環
     const tx = cx + this.targetX;
     const ty = cy + this.targetY;
-    const inside = Math.hypot(this.dotX - this.targetX, this.dotY - this.targetY) <= sensor.radius;
+    const traceTargetShape = () => {
+      if (fish.targetShape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(tx, ty, effectiveR, 0, Math.PI * 2);
+      } else if (fish.targetShape === 'oval') {
+        ctx.beginPath();
+        ctx.ellipse(tx, ty, effectiveR * 1.18, effectiveR * 0.7, rotation, 0, Math.PI * 2);
+      } else {
+        tracePolygon(ctx, tx, ty, getPolygonPoints(fish.targetShape, effectiveR, rotation));
+      }
+    };
 
-    ctx.beginPath();
-    ctx.arc(tx, ty, sensor.radius, 0, Math.PI * 2);
-    ctx.fillStyle = inside ? 'rgba(34, 211, 238, 0.14)' : 'rgba(255, 255, 255, 0.03)';
+    traceTargetShape();
+    ctx.fillStyle = inside ? 'rgba(34, 211, 238, 0.16)' : 'rgba(255, 255, 255, 0.035)';
     ctx.fill();
-    ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.34)';
-    ctx.lineWidth = inside ? 2.4 : 1.5;
-    ctx.shadowBlur = inside ? 16 : 0;
+    ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = inside ? 2.6 : 1.6;
+    ctx.shadowBlur = inside ? 18 : 6;
     ctx.shadowColor = fish.colors[0];
     ctx.stroke();
+
+    // 內部蓄力填充波紋（對所有特殊形狀皆直覺）
+    if (this.holdProgress > 0) {
+      ctx.save();
+      traceTargetShape();
+      ctx.clip();
+      ctx.fillStyle = fish.colors[0];
+      ctx.globalAlpha = 0.15 + this.holdProgress * 0.28;
+      const fillH = effectiveR * 2.4 * this.holdProgress;
+      ctx.fillRect(tx - effectiveR * 1.4, ty + effectiveR * 1.2 - fillH, effectiveR * 2.8, fillH);
+      ctx.restore();
+    }
     ctx.shadowBlur = 0;
 
-    // 進度弧線
+    // 外圈進度弧線
     if (this.holdProgress > 0) {
+      const arcR =
+        fish.targetShape === 'star' || fish.targetShape === 'oval' || fish.targetShape === 'diamond'
+          ? effectiveR * 1.24
+          : effectiveR + 6;
       ctx.beginPath();
-      ctx.arc(
-        tx,
-        ty,
-        sensor.radius + 5,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * this.holdProgress,
-      );
+      ctx.arc(tx, ty, arcR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.holdProgress);
       ctx.strokeStyle = fish.colors[0];
       ctx.lineWidth = 4;
       ctx.lineCap = 'round';

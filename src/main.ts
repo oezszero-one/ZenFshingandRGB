@@ -7,7 +7,7 @@ import { UPGRADES } from './data/upgrades';
 import { ZenAudio } from './engine/audio';
 import { CanvasEngine } from './engine/canvasEngine';
 import { GyroController } from './engine/gyro';
-import { setKeepAwake, triggerHaptic } from './engine/native';
+import { setKeepAwake, triggerBiteHaptic, triggerHaptic } from './engine/native';
 import {
   claimOfflineRewards,
   getPondCap,
@@ -17,6 +17,7 @@ import {
   resetSave,
 } from './store/save';
 import type {
+  AmbientType,
   Bait,
   CaughtResult,
   FishingPhase,
@@ -211,7 +212,9 @@ const dom = new DomController({
   onResetSave() {
     resetSave();
     audio.enabled = true;
-    audio.setNoise(false);
+    audio.setSfxVolume(0.85);
+    audio.setAmbient('off');
+    audio.setBgm('off');
     engine.syncSwimFish();
     dom.updateAllUI();
     dom.showToast('已重置為初始存檔');
@@ -225,21 +228,50 @@ const dom = new DomController({
     dom.updateAllUI();
     dom.showToast(audio.enabled ? '音效已開啟' : '音效已靜音');
   },
-  onToggleNoise() {
-    const save = getSave();
-    save.settings.noise = !save.settings.noise;
-    audio.setNoise(save.settings.noise);
-    persistSave();
-    dom.updateAllUI();
-    dom.showToast(save.settings.noise ? '流水白噪音已開啟' : '流水白噪音已關閉');
-  },
   onToggleVibe() {
     const save = getSave();
     save.settings.vibe = !save.settings.vibe;
     persistSave();
     dom.updateAllUI();
-    if (save.settings.vibe) triggerHaptic(true, 'light', 25);
+    if (save.settings.vibe) triggerBiteHaptic(true);
     dom.showToast(save.settings.vibe ? '震動回饋已開啟' : '震動回饋已關閉');
+  },
+  onSetSfxVolume(vol: number) {
+    const save = getSave();
+    save.settings.sfxVolume = vol;
+    audio.setSfxVolume(vol);
+    persistSave();
+  },
+  onSelectAmbient(type: AmbientType) {
+    const save = getSave();
+    save.settings.ambient = type;
+    save.settings.noise = type !== 'off';
+    audio.setAmbient(type);
+    persistSave();
+  },
+  onSelectBgm(trackId: string) {
+    const save = getSave();
+    save.settings.bgm = trackId;
+    audio.setBgm(trackId);
+    persistSave();
+  },
+  onSetBgmVolume(vol: number) {
+    const save = getSave();
+    save.settings.bgmVolume = vol;
+    audio.setBgmVolume(vol);
+    persistSave();
+  },
+  onPickCustomBgmFile(file: File) {
+    const save = getSave();
+    save.settings.bgm = 'custom_local';
+    audio.loadCustomBgmFile(file);
+    persistSave();
+    dom.showToast(`已載入 BGM：${file.name}`);
+  },
+  onTestBiteVibe() {
+    audio.playBite();
+    triggerBiteHaptic(true);
+    dom.showToast('已觸發上鉤震動與提示音測試');
   },
   onSetZenMode(on) {
     zenMode = on;
@@ -284,13 +316,13 @@ function triggerBite(): void {
   if (phase !== 'WAITING') return;
   gyro.setDynamicZero();
   audio.playBite();
-  triggerHaptic(getSave().settings.vibe, 'heavy', [80, 40, 120]);
+  triggerBiteHaptic(getSave().settings.vibe);
 
   const fish = pickFish(BAITS[dom.getBaitIndex()]);
   currentFish = fish;
   phase = 'REELING';
   engine.startReeling(fish);
-  dom.setFishingPhaseUI('REELING', fish.name, fish.driftLabel);
+  dom.setFishingPhaseUI('REELING', fish.name, fish.driftLabel, fish.targetShapeLabel);
 }
 
 function finishCatch(): void {
@@ -318,6 +350,7 @@ function finishCatch(): void {
     count: (prevRec?.count ?? 0) + 1,
     maxSize: prevRec ? Math.max(prevRec.maxSize, sizeNum) : sizeNum,
     shiny: (prevRec?.shiny ?? false) || isShiny,
+    nickname: prevRec?.nickname,
   };
   persistSave();
 
@@ -329,7 +362,7 @@ function finishCatch(): void {
   dom.updateAllUI();
 }
 
-// 畫布互動事件（拖曳降級操控 / 水面漣漪 / 純觀賞雙擊退出）
+// 畫布互動事件
 canvas.addEventListener('pointerdown', (e) => {
   audio.init();
   const now = performance.now();
@@ -396,7 +429,10 @@ document.addEventListener('visibilitychange', () => {
 // 初始化與主迴圈
 const loaded = loadSave();
 audio.enabled = loaded.settings.sfx;
-audio.noiseEnabled = loaded.settings.noise;
+audio.setSfxVolume(loaded.settings.sfxVolume);
+audio.ambientType = loaded.settings.ambient;
+audio.bgmTrackId = loaded.settings.bgm;
+audio.setBgmVolume(loaded.settings.bgmVolume);
 engine.syncSwimFish();
 dom.updateAllUI();
 

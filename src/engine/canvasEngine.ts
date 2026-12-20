@@ -1,0 +1,801 @@
+import { CONFIG } from '../data/config';
+import { getSpeciesById } from '../data/species';
+import {
+  getActiveTheme,
+  getAutoFeedStat,
+  getFeedStat,
+  getSave,
+  getSensorStat,
+  persistSave,
+} from '../store/save';
+import type {
+  BaitOrb,
+  FishingPhase,
+  FloatText,
+  Pellet,
+  Ripple,
+  Species,
+  SwimFish,
+  TabId,
+} from '../types/game';
+import type { ZenAudio } from './audio';
+import { drawProceduralFish } from './fishRenderer';
+import type { GyroController } from './gyro';
+import { triggerHaptic } from './native';
+
+interface AmbientParticle {
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  hue: number;
+}
+
+export interface CanvasCallbacks {
+  onStageProgress: (stage: number, total: number, holdPct: number) => void;
+  onCatchComplete: () => void;
+  onTiltUpdate: (degX: number, degY: number) => void;
+  onBaitDropped: () => void;
+}
+
+export class CanvasEngine {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly audio: ZenAudio;
+  private readonly gyro: GyroController;
+  private readonly callbacks: CanvasCallbacks;
+
+  public width = 390;
+  public height = 844;
+  public arenaRadius = 128;
+
+  private activeTab: TabId = 'fishing';
+  private phase: FishingPhase = 'IDLE';
+
+  private swimFish: SwimFish[] = [];
+  private ripples: Ripple[] = [];
+  private pellets: Pellet[] = [];
+  private baitOrbs: BaitOrb[] = [];
+  private floatTexts: FloatText[] = [];
+  private ambients: AmbientParticle[] = [];
+  private attractPoint: { x: number; y: number; until: number } | null = null;
+
+  private currentFish: Species | null = null;
+  private stageCurrent = 0;
+  private stageTotal = 1;
+  private targetX = 0;
+  private targetY = 0;
+  private dotX = 0;
+  private dotY = 0;
+  private dotTrail: Array<{ x: number; y: number }> = [];
+  private holdProgress = 0;
+  private reelElapsed = 0;
+  private lastVibeMs = 0;
+  private waitRippleTimer = 0;
+  private autoFeedAccum = 0;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    audio: ZenAudio,
+    gyro: GyroController,
+    callbacks: CanvasCallbacks,
+  ) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('Could not initialize 2D canvas context');
+    }
+    this.ctx = context;
+    this.audio = audio;
+    this.gyro = gyro;
+    this.callbacks = callbacks;
+
+    this.resize();
+    this.initAmbients();
+  }
+
+  private initAmbients(): void {
+    this.ambients = Array.from({ length: 28 }, () => ({
+      x: Math.random() * this.width,
+      y: Math.random() * this.height,
+      r: 1.2 + Math.random() * 2.6,
+      vx: -10 + Math.random() * 20,
+      vy: 6 + Math.random() * 14,
+      phase: Math.random() * Math.PI * 2,
+      hue: Math.random() * 360,
+    }));
+  }
+
+  resize(): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.canvas.width = Math.floor(this.width * dpr);
+    this.canvas.height = Math.floor(this.height * dpr);
+    this.canvas.style.width = `${this.width}px`;
+    this.canvas.style.height = `${this.height}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.arenaRadius = Math.max(96, Math.min(this.width * 0.37, 148));
+  }
+
+  setActiveTab(tab: TabId): void {
+    this.activeTab = tab;
+  }
+
+  setPhase(phase: FishingPhase): void {
+    this.phase = phase;
+    if (phase === 'WAITING') {
+      this.waitRippleTimer = 0.2;
+    }
+    if (phase !== 'REELING') {
+      this.dotTrail = [];
+      this.holdProgress = 0;
+    }
+  }
+
+  startReeling(fish: Species): void {
+    this.currentFish = fish;
+    this.stageCurrent = 0;
+    this.stageTotal = fish.stages;
+    this.dotX = 0;
+    this.dotY = 0;
+    this.dotTrail = [];
+    this.holdProgress = 0;
+    this.reelElapsed = 0;
+    this.phase = 'REELING';
+
+    this.spawnRipple(this.width / 2, this.height / 2, 230, fish.colors[0], 3.2);
+    this.spawnRipple(this.width / 2, this.height / 2, 160, fish.colors[1] ?? fish.colors[0], 2);
+    this.spawnTargetRing();
+    this.callbacks.onStageProgress(1, this.stageTotal, 0);
+  }
+
+  private spawnTargetRing(): void {
+    const maxOffset = this.arenaRadius * 0.56;
+    const minOffset = this.arenaRadius * 0.2;
+    const dist = minOffset + Math.random() * (maxOffset - minOffset);
+    const angle = Math.random() * Math.PI * 2;
+    this.targetX = Math.cos(angle) * dist;
+    this.targetY = Math.sin(angle) * dist;
+  }
+
+  syncSwimFish(): void {
+    const save = getSave();
+    const existingMap = new Map(this.swimFish.map((f) => [f.uid, f]));
+    this.swimFish = save.pond.map((item) => {
+      const existing = existingMap.get(item.uid);
+      if (existing) return existing;
+      const sp = getSpeciesById(item.speciesId);
+      return {
+        uid: item.uid,
+        species: sp,
+        isShiny: !!item.isShiny,
+        x: this.width * (0.2 + Math.random() * 0.6),
+        y: this.height * (0.24 + Math.random() * 0.44),
+        angle: Math.random() * Math.PI * 2,
+        speed: 0.5 + Math.random() * 0.45,
+        phase: Math.random() * Math.PI * 2,
+        size: 16 + Math.min(13, parseFloat(item.size) * 0.12),
+        trail: [],
+      };
+    });
+  }
+
+  spawnRipple(
+    x: number,
+    y: number,
+    maxR = 120,
+    color = '#22d3ee',
+    lineWidth = 2,
+  ): void {
+    this.ripples.push({ x, y, r: 6, maxR, color, lineWidth, alpha: 0.85 });
+  }
+
+  setAttractPoint(x: number, y: number, nowMs: number): void {
+    this.attractPoint = { x, y, until: nowMs + 3800 };
+  }
+
+  spawnFeedPellets(count = 4, auto = false): void {
+    const cx = this.width / 2;
+    const cy = this.height * 0.46;
+    const spread = Math.min(this.width * 0.34, 150);
+    for (let i = 0; i < count; i++) {
+      const px = cx + (Math.random() * 2 - 1) * spread;
+      const py = cy + (Math.random() * 2 - 1) * (spread * 0.72);
+      this.pellets.push({
+        x: px,
+        y: py,
+        r: auto ? 3.2 : 4,
+        phase: Math.random() * Math.PI * 2,
+      });
+      this.spawnRipple(px, py, auto ? 44 : 62, auto ? '#fbbf24' : '#34d399', 1.4);
+    }
+    if (auto) {
+      this.spawnFloatText(cx, cy - 88, '自動靈餵 +飼料', '#fbbf24');
+    }
+  }
+
+  spawnFloatText(x: number, y: number, text: string, color: string): void {
+    this.floatTexts.push({ x, y, text, color, life: 1.0 });
+  }
+
+  update(dt: number, nowMs: number): void {
+    const save = getSave();
+    const feedStat = getFeedStat();
+    const autoStat = getAutoFeedStat();
+
+    // 1. 自動靈餵計時（在魚塘頁面生效）
+    if (this.activeTab === 'pond' && autoStat.intervalSec > 0 && save.pond.length > 0) {
+      this.autoFeedAccum += dt;
+      if (this.autoFeedAccum >= autoStat.intervalSec) {
+        this.autoFeedAccum = 0;
+        this.spawnFeedPellets(2, true);
+      }
+    }
+
+    // 2. 更新環境粒子
+    for (const p of this.ambients) {
+      p.phase += dt * 1.3;
+      p.x += (p.vx + Math.sin(p.phase) * 8) * dt;
+      p.y += p.vy * dt;
+      if (p.y > this.height + 16) {
+        p.y = -16;
+        p.x = Math.random() * this.width;
+      }
+      if (p.x < -16) p.x = this.width + 16;
+      if (p.x > this.width + 16) p.x = -16;
+    }
+
+    // 3. 更新漣漪
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.r += (rp.maxR - rp.r) * 2.8 * dt + 22 * dt;
+      rp.alpha = Math.max(0, 1 - rp.r / rp.maxR);
+      if (rp.r >= rp.maxR) {
+        this.ripples.splice(i, 1);
+      }
+    }
+
+    // 4. 更新餌光球與浮動文字
+    for (let i = this.baitOrbs.length - 1; i >= 0; i--) {
+      const orb = this.baitOrbs[i];
+      orb.y -= 28 * dt;
+      orb.life -= dt * 0.9;
+      if (orb.life <= 0) this.baitOrbs.splice(i, 1);
+    }
+
+    for (let i = this.floatTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatTexts[i];
+      ft.y -= 32 * dt;
+      ft.life -= dt * 0.72;
+      if (ft.life <= 0) this.floatTexts.splice(i, 1);
+    }
+
+    // 5. 更新魚塘游動魚群
+    if (this.attractPoint && nowMs > this.attractPoint.until) {
+      this.attractPoint = null;
+    }
+
+    for (const f of this.swimFish) {
+      f.phase += dt * 5.2;
+
+      let targetPellet: Pellet | null = null;
+      if (this.activeTab === 'pond' && this.pellets.length > 0) {
+        let bestDist = Infinity;
+        for (const p of this.pellets) {
+          const d = Math.hypot(p.x - f.x, p.y - f.y);
+          if (d < bestDist) {
+            bestDist = d;
+            targetPellet = p;
+          }
+        }
+      }
+
+      if (targetPellet) {
+        this.steerToward(f, targetPellet.x, targetPellet.y, 4.5 * dt, f.speed * 138 * dt);
+        if (Math.hypot(targetPellet.x - f.x, targetPellet.y - f.y) < 18) {
+          const idx = this.pellets.indexOf(targetPellet);
+          if (idx !== -1) this.pellets.splice(idx, 1);
+          this.spawnRipple(f.x, f.y, 92, f.species.colors[0], 2.1);
+
+          if (Math.random() < feedStat.dropRate) {
+            const roll = Math.random();
+            let baitKey: 'algae' | 'stardust' | 'void' = 'algae';
+            let baitLabel = '+1 螢光藻餌';
+            let orbColor = '#34d399';
+
+            if (roll < feedStat.voidChance * 0.55) {
+              baitKey = 'void';
+              baitLabel = '+1 虛空虹餌';
+              orbColor = '#fbbf24';
+            } else if (roll < feedStat.voidChance + 0.35) {
+              baitKey = 'stardust';
+              baitLabel = '+1 星塵光餌';
+              orbColor = '#e879f9';
+            }
+
+            save.baits[baitKey] = (save.baits[baitKey] ?? 0) + 1;
+            persistSave();
+            this.audio.playFeedSparkle();
+            this.baitOrbs.push({ x: f.x, y: f.y, r: 9, color: orbColor, life: 1.0 });
+            this.spawnFloatText(f.x, f.y - 14, baitLabel, orbColor);
+            this.callbacks.onBaitDropped();
+          }
+        }
+      } else if (
+        this.activeTab === 'pond' &&
+        this.attractPoint &&
+        Math.hypot(this.attractPoint.x - f.x, this.attractPoint.y - f.y) > 28
+      ) {
+        this.steerToward(
+          f,
+          this.attractPoint.x,
+          this.attractPoint.y,
+          2.5 * dt,
+          f.speed * 92 * dt,
+        );
+      } else {
+        f.angle += Math.sin(f.phase * 0.25) * 0.012;
+        f.x += Math.cos(f.angle) * (f.speed * 52) * dt;
+        f.y += Math.sin(f.angle) * (f.speed * 52) * dt;
+      }
+
+      // 柔和邊界迴轉
+      const margin = 52;
+      if (f.x < margin || f.x > this.width - margin || f.y < 88 || f.y > this.height - 130) {
+        const desired = Math.atan2(this.height * 0.45 - f.y, this.width / 2 - f.x);
+        this.steerAngleOnly(f, desired, 2.2 * dt);
+      }
+
+      // 尾跡紀錄
+      f.trail.push({ x: f.x, y: f.y });
+      if (f.trail.length > 16) f.trail.shift();
+    }
+
+    // 6. 垂釣狀態更新
+    const tilt = this.gyro.sample();
+    this.callbacks.onTiltUpdate(tilt.degX, tilt.degY);
+
+    if (this.activeTab === 'fishing' && this.phase === 'WAITING') {
+      this.waitRippleTimer -= dt;
+      if (this.waitRippleTimer <= 0) {
+        this.waitRippleTimer = 0.85 + Math.random() * 0.6;
+        this.spawnRipple(this.width / 2, this.height / 2, 110, '#22d3ee', 1.4);
+      }
+    }
+
+    if (this.activeTab === 'fishing' && this.phase === 'REELING' && this.currentFish) {
+      this.updateReeling(dt, nowMs, tilt.normX, tilt.normY, this.currentFish);
+    }
+  }
+
+  private steerToward(
+    f: SwimFish,
+    tx: number,
+    ty: number,
+    turnRate: number,
+    stepDist: number,
+  ): void {
+    const desiredAng = Math.atan2(ty - f.y, tx - f.x);
+    this.steerAngleOnly(f, desiredAng, turnRate);
+    f.x += Math.cos(f.angle) * stepDist;
+    f.y += Math.sin(f.angle) * stepDist;
+  }
+
+  private steerAngleOnly(f: SwimFish, desiredAng: number, turnRate: number): void {
+    let diff = desiredAng - f.angle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    f.angle += diff * turnRate;
+  }
+
+  private updateReeling(
+    dt: number,
+    nowMs: number,
+    normX: number,
+    normY: number,
+    fish: Species,
+  ): void {
+    this.reelElapsed += dt;
+    const t = this.reelElapsed * fish.driftSpeed;
+    let driftX = 0;
+    let driftY = 0;
+
+    switch (fish.driftPattern) {
+      case 'gentle':
+        driftX = Math.sin(t * 0.6) * fish.driftAmp * 0.45;
+        driftY = Math.sin(t) * fish.driftAmp;
+        break;
+      case 'orbit':
+        driftX = Math.cos(t) * fish.driftAmp;
+        driftY = Math.sin(t) * fish.driftAmp;
+        break;
+      case 'pulse': {
+        const pWave = Math.pow(Math.max(0, Math.sin(t * 1.15)), 4);
+        const pAng = Math.floor(t * 0.35) * 2.1;
+        driftX = Math.cos(pAng) * pWave * fish.driftAmp * 1.45;
+        driftY = Math.sin(pAng) * pWave * fish.driftAmp * 1.45;
+        break;
+      }
+      case 'counter':
+        driftX = -normX * fish.driftAmp * 1.15 + Math.sin(t) * fish.driftAmp * 0.4;
+        driftY = -normY * fish.driftAmp * 1.15 + Math.cos(t * 0.9) * fish.driftAmp * 0.4;
+        break;
+      case 'figure8':
+        driftX = Math.sin(t) * fish.driftAmp * 1.15;
+        driftY = Math.sin(t * 2) * fish.driftAmp * 0.72;
+        break;
+      case 'vortex': {
+        const spiralR = fish.driftAmp * (0.65 + 0.45 * Math.sin(t * 0.7));
+        driftX = Math.cos(t * 1.35) * spiralR;
+        driftY = Math.sin(t * 1.35) * spiralR;
+        break;
+      }
+    }
+
+    const rawDotX = normX * (this.arenaRadius - 10) + driftX;
+    const rawDotY = normY * (this.arenaRadius - 10) + driftY;
+    const distFromCenter = Math.hypot(rawDotX, rawDotY);
+    const maxR = this.arenaRadius - 6;
+
+    const clampedX = distFromCenter > maxR ? (rawDotX / distFromCenter) * maxR : rawDotX;
+    const clampedY = distFromCenter > maxR ? (rawDotY / distFromCenter) * maxR : rawDotY;
+
+    this.dotX += (clampedX - this.dotX) * Math.min(1, dt * 14);
+    this.dotY += (clampedY - this.dotY) * Math.min(1, dt * 14);
+
+    this.dotTrail.push({ x: this.dotX, y: this.dotY });
+    if (this.dotTrail.length > 14) this.dotTrail.shift();
+
+    const sensor = getSensorStat();
+    const distToTarget = Math.hypot(this.dotX - this.targetX, this.dotY - this.targetY);
+    const inside = distToTarget <= sensor.radius;
+
+    if (inside) {
+      this.holdProgress = Math.min(1, this.holdProgress + dt / sensor.hold);
+      this.audio.updateHold(true, this.holdProgress);
+
+      if (nowMs - this.lastVibeMs > 165) {
+        triggerHaptic(getSave().settings.vibe, 'light', 14);
+        this.lastVibeMs = nowMs;
+      }
+
+      if (this.holdProgress >= 1) {
+        this.audio.playStage(this.stageCurrent);
+        triggerHaptic(getSave().settings.vibe, 'medium', 35);
+        this.spawnRipple(
+          this.width / 2 + this.targetX,
+          this.height / 2 + this.targetY,
+          135,
+          fish.colors[0],
+          3,
+        );
+        this.stageCurrent++;
+        this.holdProgress = 0;
+
+        if (this.stageCurrent >= this.stageTotal) {
+          this.callbacks.onCatchComplete();
+          return;
+        }
+        this.spawnTargetRing();
+      }
+    } else {
+      this.holdProgress = Math.max(0, this.holdProgress - dt * CONFIG.DECAY_RATE);
+      this.audio.updateHold(false, 0);
+    }
+
+    this.callbacks.onStageProgress(
+      Math.min(this.stageCurrent + 1, this.stageTotal),
+      this.stageTotal,
+      Math.round(this.holdProgress * 100),
+    );
+  }
+
+  render(nowMs: number): void {
+    const ctx = this.ctx;
+    const theme = getActiveTheme();
+
+    // 1. 水景主題背景
+    const bgGrad = ctx.createRadialGradient(
+      this.width * 0.5,
+      this.height * 0.36,
+      20,
+      this.width * 0.5,
+      this.height * 0.5,
+      Math.max(this.width, this.height) * 0.78,
+    );
+    bgGrad.addColorStop(0, theme.bgInner);
+    bgGrad.addColorStop(0.58, theme.bgMid);
+    bgGrad.addColorStop(1, theme.bgOuter);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // 2. 主題環境特效
+    this.renderThemeAmbience(ctx, theme.id, nowMs);
+
+    // 3. 漣漪
+    for (const rp of this.ripples) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+      ctx.strokeStyle = rp.color;
+      ctx.globalAlpha = rp.alpha * 0.65;
+      ctx.lineWidth = rp.lineWidth;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. 游動靈魚與尾跡
+    const fishAlpha = this.activeTab === 'pond' ? 0.94 : 0.34;
+    for (const f of this.swimFish) {
+      if (this.activeTab === 'pond' && f.trail.length > 1) {
+        for (let i = 0; i < f.trail.length; i++) {
+          const tp = f.trail[i];
+          ctx.beginPath();
+          ctx.arc(tp.x, tp.y, f.isShiny ? 2.6 : 1.8, 0, Math.PI * 2);
+          ctx.fillStyle = f.isShiny
+            ? `hsl(${(nowMs * 0.12 + i * 24) % 360}, 95%, 65%)`
+            : f.species.colors[0];
+          ctx.globalAlpha = (i / f.trail.length) * (f.isShiny ? 0.42 : 0.22);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      drawProceduralFish(
+        ctx,
+        f.x,
+        f.y,
+        f.angle,
+        f.size,
+        f.species.colors,
+        f.phase,
+        fishAlpha,
+        f.isShiny,
+        f.species.bodyType,
+        nowMs,
+      );
+    }
+
+    // 5. 魚塘飼料、掉落光球與浮動文字
+    if (this.activeTab === 'pond') {
+      for (const p of this.pellets) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#34d399';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#34d399';
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const orb of this.baitOrbs) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, orb.life);
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
+        ctx.fillStyle = orb.color;
+        ctx.shadowBlur = 16;
+        ctx.shadowColor = orb.color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const ft of this.floatTexts) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, ft.life);
+        ctx.font = '600 13px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = ft.color;
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.restore();
+      }
+    }
+
+    // 6. 垂釣競技圓盤 / 浮標
+    if (this.activeTab === 'fishing' && this.phase === 'WAITING') {
+      this.renderWaitingBobber(ctx, nowMs);
+    } else if (this.activeTab === 'fishing' && this.phase === 'REELING' && this.currentFish) {
+      this.renderReelingArena(ctx, this.currentFish, nowMs);
+    }
+  }
+
+  private renderThemeAmbience(
+    ctx: CanvasRenderingContext2D,
+    themeId: string,
+    nowMs: number,
+  ): void {
+    const cx = this.width / 2;
+    const cy = this.height * 0.45;
+
+    ctx.save();
+    if (themeId === 'karesansui') {
+      ctx.strokeStyle = 'rgba(226, 192, 125, 0.1)';
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i <= 7; i++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, i * 48 + Math.sin(nowMs * 0.0005 + i) * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (const p of this.ambients) {
+        ctx.globalAlpha = 0.25 + 0.2 * Math.sin(p.phase);
+        ctx.fillStyle = '#e2c07d';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (themeId === 'deep_aurora') {
+      const grad = ctx.createLinearGradient(0, 0, this.width, this.height * 0.7);
+      grad.addColorStop(0, 'rgba(45, 212, 191, 0.09)');
+      grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.08)');
+      grad.addColorStop(1, 'rgba(192, 132, 252, 0.09)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 42;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const yOff = this.height * (0.2 + i * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(-40, yOff + Math.sin(nowMs * 0.0005 + i) * 45);
+        ctx.bezierCurveTo(
+          this.width * 0.35,
+          yOff - 55 + Math.cos(nowMs * 0.0007 + i) * 35,
+          this.width * 0.65,
+          yOff + 65 + Math.sin(nowMs * 0.0006 + i * 2) * 35,
+          this.width + 40,
+          yOff - 20 + Math.cos(nowMs * 0.0005 + i) * 45,
+        );
+        ctx.stroke();
+      }
+    } else if (themeId === 'cyber_sakura') {
+      for (const p of this.ambients) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.phase * 0.9);
+        ctx.globalAlpha = 0.38;
+        ctx.fillStyle = p.hue > 180 ? '#f472b6' : '#f9a8d4';
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = '#f472b6';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.r * 1.9, p.r * 0.95, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      for (const p of this.ambients) {
+        ctx.globalAlpha = 0.16 + 0.18 * Math.sin(p.phase);
+        ctx.fillStyle = p.hue > 180 ? '#22d3ee' : '#818cf8';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private renderWaitingBobber(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    const pulse = 1 + Math.sin(nowMs * 0.006) * 0.18;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34 * pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#22d3ee';
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = '#22d3ee';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderReelingArena(
+    ctx: CanvasRenderingContext2D,
+    fish: Species,
+    nowMs: number,
+  ): void {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    const r = this.arenaRadius;
+    const sensor = getSensorStat();
+
+    ctx.save();
+    // 競技圓盤外圈
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(5, 10, 22, 0.42)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // 十字參考線與內環
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
+    ctx.setLineDash([4, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 目標光環
+    const tx = cx + this.targetX;
+    const ty = cy + this.targetY;
+    const inside = Math.hypot(this.dotX - this.targetX, this.dotY - this.targetY) <= sensor.radius;
+
+    ctx.beginPath();
+    ctx.arc(tx, ty, sensor.radius, 0, Math.PI * 2);
+    ctx.fillStyle = inside ? 'rgba(34, 211, 238, 0.14)' : 'rgba(255, 255, 255, 0.03)';
+    ctx.fill();
+    ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = inside ? 2.4 : 1.5;
+    ctx.shadowBlur = inside ? 16 : 0;
+    ctx.shadowColor = fish.colors[0];
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // 進度弧線
+    if (this.holdProgress > 0) {
+      ctx.beginPath();
+      ctx.arc(
+        tx,
+        ty,
+        sensor.radius + 5,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * this.holdProgress,
+      );
+      ctx.strokeStyle = fish.colors[0];
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = fish.colors[0];
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    // 玩家光點尾跡
+    for (let i = 0; i < this.dotTrail.length; i++) {
+      const pt = this.dotTrail[i];
+      ctx.beginPath();
+      ctx.arc(cx + pt.x, cy + pt.y, 4 * (i / this.dotTrail.length), 0, Math.PI * 2);
+      ctx.fillStyle = inside ? '#34d399' : '#e879f9';
+      ctx.globalAlpha = (i / this.dotTrail.length) * 0.45;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 玩家水平儀亮點
+    const px = cx + this.dotX;
+    const py = cy + this.dotY;
+    const dotPulse = 1 + Math.sin(nowMs * 0.01) * 0.1;
+    ctx.beginPath();
+    ctx.arc(px, py, 9 * dotPulse, 0, Math.PI * 2);
+    ctx.fillStyle = inside ? '#34d399' : '#ffffff';
+    ctx.shadowBlur = 18;
+    ctx.shadowColor = inside ? '#34d399' : '#22d3ee';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+
+    ctx.restore();
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "禪・光釣 ZEN RGB FISHING",
+  "short_name": "禪・光釣",
+  "description": "動態零點陀螺儀禪系體感釣魚 × RGB 電子水族箱",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#020409",
+  "theme_color": "#050812",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

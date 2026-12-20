@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+.pnp.*
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Local / OS / IDE
+.DS_Store
+Thumbs.db
+*.local
+.vscode/
+.idea/
+
+# Capacitor native projects (generated on demand)
+android/
+ios/

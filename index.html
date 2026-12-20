@@ -1,1742 +1,249 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>禪・光釣 | ZEN RGB FISHING</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#050812" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <title>禪・光釣 ZEN RGB FISHING</title>
+  </head>
+  <body>
+    <!-- 全螢幕水墨 RGB 畫布（垂釣與魚塘共用） -->
+    <canvas id="gameCanvas"></canvas>
 
-    :root {
-      --bg-deep: #03050a;
-      --neon-cyan: #22d3ee;
-      --neon-magenta: #e879f9;
-      --neon-violet: #818cf8;
-      --neon-amber: #fbbf24;
-      --neon-emerald: #34d399;
-    }
+    <!-- 純觀賞模式 (Zen Mode) 退出按鈕 -->
+    <button
+      id="btnExitZen"
+      class="hidden fixed bottom-6 right-5 z-30 glass-panel px-4 py-2 rounded-full text-xs tracking-[0.2em] text-slate-200/80 hover:text-white border border-white/15 active:scale-95 transition"
+    >
+      退出觀賞
+    </button>
 
-    * {
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-      -webkit-user-select: none;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100dvh;
-      overflow: hidden;
-      overscroll-behavior: none;
-      background: radial-gradient(circle at 50% 35%, #0c1426 0%, #050812 58%, #020409 100%);
-      color: #f8fafc;
-      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-
-    #gameCanvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      display: block;
-      z-index: 1;
-      touch-action: none;
-    }
-
-    /* 磨砂玻璃質感面板 */
-    .glass-panel {
-      background: rgba(9, 14, 28, 0.68);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-    }
-
-    /* RGB 主操作按鈕 */
-    .rgb-btn {
-      background: linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(232, 121, 249, 0.22));
-      border: 1px solid rgba(129, 140, 248, 0.55);
-      box-shadow: 0 0 22px rgba(34, 211, 238, 0.22), inset 0 0 14px rgba(232, 121, 249, 0.16);
-      transition: transform 0.14s ease, box-shadow 0.2s ease, opacity 0.2s ease;
-    }
-    .rgb-btn:active:not(:disabled) {
-      transform: scale(0.96);
-      box-shadow: 0 0 32px rgba(34, 211, 238, 0.42), inset 0 0 20px rgba(232, 121, 249, 0.3);
-    }
-    .rgb-btn:disabled {
-      opacity: 0.45;
-      filter: grayscale(0.4);
-    }
-
-    .arrow-btn {
-      background: rgba(15, 23, 42, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      transition: transform 0.12s ease, background-color 0.15s ease;
-    }
-    .arrow-btn:active {
-      transform: scale(0.92);
-      background: rgba(34, 211, 238, 0.22);
-    }
-
-    /* 隱藏捲軸但保留橫向滑動 */
-    .no-scrollbar::-webkit-scrollbar {
-      display: none;
-    }
-    .no-scrollbar {
-      -ms-overflow-style: none;
-      scrollbar-width: none;
-    }
-
-    @keyframes zenPulse {
-      0%, 100% { opacity: 0.5; transform: translateY(0); }
-      50% { opacity: 1; transform: translateY(-2px); }
-    }
-    .zen-pulse {
-      animation: zenPulse 2.6s ease-in-out infinite;
-    }
-
-    .nav-tab.active {
-      color: #22d3ee;
-      background: rgba(34, 211, 238, 0.12);
-      border-color: rgba(34, 211, 238, 0.35);
-      box-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
-    }
-  </style>
-</head>
-<body>
-
-  <!-- 全螢幕水墨 RGB 畫布（垂釣與魚塘共用） -->
-  <canvas id="gameCanvas"></canvas>
-
-  <!-- 主介面覆蓋層 -->
-  <div class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between h-[100dvh]">
-
-    <!-- 頂部常駐 HUD -->
-    <header class="w-full max-w-md mx-auto px-3 pt-3 sm:pt-4 flex flex-col gap-1.5 pointer-events-auto">
-      <div class="flex items-center justify-between gap-2">
-        <!-- 左：金幣與魚塘容量 -->
-        <div class="glass-panel rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs">
-          <div class="flex items-center gap-1.5" title="金幣">
-            <span class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
-            <span class="text-slate-400">金幣</span>
-            <span id="hudCoins" class="font-bold text-amber-300 tabular-nums">0</span>
+    <!-- 主介面覆蓋層 -->
+    <div id="mainOverlay" class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between h-[100dvh] transition-opacity duration-300">
+      <!-- 頂部常駐 HUD -->
+      <header class="w-full max-w-md mx-auto px-3 safe-top flex flex-col gap-1.5 pointer-events-auto">
+        <div class="flex items-center justify-between gap-1.5">
+          <!-- 左：金幣與魚塘容量 -->
+          <div class="glass-panel rounded-full px-2.5 py-1.5 flex items-center gap-2 text-[11px] sm:text-xs">
+            <div class="flex items-center gap-1" title="金幣">
+              <span class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+              <span id="hudCoins" class="font-bold text-amber-300 tabular-nums">0</span>
+            </div>
+            <div class="w-px h-3 bg-white/15"></div>
+            <div class="flex items-center gap-1" title="魚塘容量">
+              <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+              <span id="hudPondCap" class="font-bold text-cyan-300 tabular-nums">1/4</span>
+            </div>
           </div>
-          <div class="w-px h-3 bg-white/15"></div>
-          <div class="flex items-center gap-1.5" title="魚塘容量">
-            <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
-            <span class="text-slate-400">魚塘</span>
-            <span id="hudPondCap" class="font-bold text-cyan-300 tabular-nums">1/4</span>
+
+          <!-- 右：陀螺儀狀態徽章 + 三獨立開關 -->
+          <div class="flex items-center gap-1">
+            <div id="gyroBadge" class="glass-panel rounded-full px-2 py-1.5 text-[10px] flex items-center gap-1 tabular-nums">
+              <span id="gyroDot" class="w-1.5 h-1.5 rounded-full bg-fuchsia-400 shadow-[0_0_6px_#e879f9]"></span>
+              <span id="gyroModeText" class="text-slate-200 font-medium">觸控</span>
+              <span id="gyroLiveVal" class="text-cyan-300/90">0°/0°</span>
+            </div>
+            <button id="btnAudioToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="音效開關" aria-label="音效開關">🔊</button>
+            <button id="btnNoiseToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="流水白噪音開關" aria-label="流水白噪音開關">🌊</button>
+            <button id="btnVibeToggle" class="icon-toggle glass-panel rounded-full w-8 h-8 flex items-center justify-center text-xs active:scale-95 transition" title="震動開關" aria-label="震動開關">📳</button>
           </div>
         </div>
 
-        <!-- 右：陀螺儀狀態徽章 + 音效開關 -->
-        <div class="flex items-center gap-1.5">
-          <div id="gyroBadge" class="glass-panel rounded-full px-2.5 py-1.5 text-[10px] sm:text-[11px] flex items-center gap-1.5 tabular-nums">
-            <span id="gyroDot" class="w-1.5 h-1.5 rounded-full bg-fuchsia-400 shadow-[0_0_6px_#e879f9]"></span>
-            <span id="gyroModeText" class="text-slate-200 font-medium">觸控模擬</span>
-            <span id="gyroLiveVal" class="text-cyan-300/90">0°/0°</span>
+        <!-- 收竿時的進度與重設零點條 -->
+        <div id="reelingBar" class="hidden glass-panel rounded-full px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-300">階段 <strong id="telStage" class="text-cyan-300">1/1</strong></span>
+            <span class="w-px h-3 bg-white/15"></span>
+            <span class="text-slate-300">穩定 <strong id="telHold" class="text-emerald-300">0%</strong></span>
           </div>
-          <button id="btnAudioToggle" class="glass-panel rounded-full p-2 text-slate-200 hover:bg-white/10 active:scale-95 transition" aria-label="開關音效">
-            <svg id="iconSoundOn" class="w-3.5 h-3.5 text-cyan-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-            </svg>
-            <svg id="iconSoundOff" class="w-3.5 h-3.5 text-slate-500 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <line x1="23" y1="9" x2="17" y2="15"></line>
-              <line x1="17" y1="9" x2="23" y2="15"></line>
-            </svg>
+          <button id="btnResetZero" class="px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[10px] active:scale-95 transition">
+            重設零點
           </button>
         </div>
-      </div>
+      </header>
 
-      <!-- 收竿時的進度與重設零點條 -->
-      <div id="reelingBar" class="hidden mx-auto glass-panel rounded-full px-3.5 py-1 text-[11px] flex items-center gap-2.5 tabular-nums">
-        <span class="text-slate-300">階段 <strong id="telStage" class="text-emerald-300">1/2</strong></span>
-        <span class="text-white/20">|</span>
-        <span class="text-slate-300">鎖定 <strong id="telHold" class="text-amber-300">0.00s</strong></span>
-        <span class="text-white/20">|</span>
-        <button id="btnResetZero" class="text-cyan-300 font-medium underline underline-offset-2 active:scale-95">重設零點</button>
-      </div>
-    </header>
-
-    <!-- 中間動態內容區 -->
-    <main class="flex-1 w-full max-w-md mx-auto relative flex flex-col justify-between px-3 py-2 overflow-hidden">
-
-      <!-- ==================== TAB 1：垂釣 ==================== -->
-      <section id="tabFishing" class="flex-1 flex flex-col justify-between pointer-events-none">
-        <!-- 待機標題 -->
-        <div id="fishingTitle" class="mt-8 text-center">
-          <h1 class="text-2xl sm:text-3xl font-light tracking-[0.35em] text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-indigo-200 to-fuchsia-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.35)]">
-            禪・光釣
-          </h1>
-          <p class="mt-1.5 text-xs tracking-[0.2em] text-slate-400 font-light">微傾掌中水鏡・靜候霓虹入網</p>
-        </div>
-
-        <!-- 底部垂釣操作面板 -->
-        <div class="w-full pointer-events-auto mb-1">
-          <!-- 狀態 1：選餌與拋竿 -->
-          <div id="fishingIdleUI" class="flex flex-col gap-2.5">
-            <div class="glass-panel rounded-2xl p-2 flex items-center justify-between gap-2">
-              <button id="btnBaitPrev" class="arrow-btn w-12 h-12 rounded-xl flex items-center justify-center text-cyan-300 text-lg font-bold" aria-label="上一個魚餌">◀</button>
-              <div class="flex-1 text-center px-1">
-                <div class="flex items-center justify-center gap-2">
-                  <span id="baitDot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
-                  <span id="baitName" class="text-sm sm:text-base font-medium tracking-wider text-white">露珠原餌</span>
-                  <span id="baitQtyBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-cyan-200 tabular-nums">∞</span>
-                </div>
-                <div id="baitDesc" class="text-[11px] text-slate-400 mt-0.5">免費無限・可釣起普通與稀有魚</div>
-              </div>
-              <button id="btnBaitNext" class="arrow-btn w-12 h-12 rounded-xl flex items-center justify-center text-cyan-300 text-lg font-bold" aria-label="下一個魚餌">▶</button>
-            </div>
-
-            <button id="btnCast" class="rgb-btn w-full py-3.5 rounded-2xl text-base font-medium tracking-[0.4em] text-white">
-              拋竿
-            </button>
-          </div>
-
-          <!-- 狀態 2：等待上鉤 -->
-          <div id="fishingWaitUI" class="hidden flex flex-col items-center gap-3 pb-2">
-            <p class="zen-pulse text-sm tracking-[0.25em] text-cyan-200">靜待水紋波動…</p>
-            <button id="btnCancelCast" class="glass-panel px-6 py-2 rounded-full text-xs tracking-widest text-slate-300 hover:text-white active:scale-95 transition">
-              收回釣線
-            </button>
-          </div>
-
-          <!-- 狀態 3：收竿提示 -->
-          <div id="fishingReelUI" class="hidden flex flex-col items-center gap-1 pb-1 text-center">
-            <p id="reelHintMain" class="text-xs sm:text-sm tracking-[0.15em] text-cyan-200">
-              微微傾斜手機，讓光點停留在光環內
+      <!-- 中央 4 大分頁容器 -->
+      <main class="flex-1 w-full max-w-md mx-auto px-3 flex flex-col overflow-hidden">
+        <!-- ==================== TAB 1：垂釣 ==================== -->
+        <section id="tabFishing" class="flex-1 flex flex-col justify-between py-2 pointer-events-none">
+          <div id="fishingTitle" class="text-center mt-2">
+            <h1 class="text-2xl font-extralight tracking-[0.42em] text-white/95 drop-shadow-[0_0_16px_rgba(34,211,238,0.45)]">
+              禪・光釣
+            </h1>
+            <p class="text-[11px] tracking-[0.22em] text-cyan-200/75 mt-1">
+              動態零點水平儀平衡釣法
             </p>
-            <p class="text-[11px] text-slate-400">（亦可直接按住螢幕拖曳操作）</p>
           </div>
-        </div>
-      </section>
 
-      <!-- ==================== TAB 2：魚塘 ==================== -->
-      <section id="tabPond" class="hidden flex-1 flex flex-col justify-between pointer-events-none">
-        <div class="mt-2 text-center">
-          <span class="glass-panel inline-block px-3.5 py-1 rounded-full text-[11px] tracking-[0.2em] text-slate-300">
-            輕觸水面泛起光紋・餵食魚群產出特殊釣餌
-          </span>
-        </div>
+          <div class="pointer-events-auto flex flex-col gap-2.5 mb-1">
+            <!-- IDLE 狀態：魚餌選擇 + 拋竿按鈕 -->
+            <div id="fishingIdleUI" class="flex flex-col gap-2.5">
+              <div class="glass-panel rounded-2xl p-3 flex items-center justify-between gap-2">
+                <button id="btnBaitPrev" class="w-8 h-8 rounded-full bg-white/5 border border-white/10 text-slate-200 active:scale-95 transition">‹</button>
+                <div class="flex-1 min-w-0 text-center">
+                  <div class="flex items-center justify-center gap-1.5">
+                    <span id="baitDot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
+                    <span id="baitName" class="text-sm font-medium tracking-wider text-white">基礎米餌</span>
+                    <span id="baitQtyBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-cyan-200 tabular-nums">∞</span>
+                  </div>
+                  <p id="baitDesc" class="text-[10px] text-slate-400 mt-1 truncate">免費無限・可釣起普通與稀有魚</p>
+                </div>
+                <button id="btnBaitNext" class="w-8 h-8 rounded-full bg-white/5 border border-white/10 text-slate-200 active:scale-95 transition">›</button>
+              </div>
 
-        <div class="w-full pointer-events-auto flex flex-col gap-2.5 mb-1">
-          <!-- 餵魚大按鈕 -->
-          <button id="btnFeedPond" class="rgb-btn w-full py-3 rounded-2xl text-sm font-medium tracking-[0.2em] text-white flex items-center justify-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_#34d399]"></span>
-            <span id="feedBtnText">撒下基礎飼料 (餵魚)</span>
-          </button>
-
-          <!-- 魚塘魚群橫向清單 -->
-          <div class="glass-panel rounded-2xl p-2">
-            <div class="flex items-center justify-between px-1.5 mb-1.5 text-[11px] text-slate-400">
-              <span>魚塘棲息清單</span>
-              <span id="pondDropRateHint" class="text-cyan-300/90">特殊餌產出率 55%</span>
+              <button id="btnCast" class="rgb-btn w-full py-3.5 rounded-2xl text-sm font-medium tracking-[0.35em] text-white">
+                拋竿入水
+              </button>
             </div>
-            <div id="pondRoster" class="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              <!-- 由 JS 動態填入卡片 -->
+
+            <!-- WAITING 狀態 -->
+            <div id="fishingWaitUI" class="hidden flex flex-col items-center gap-2.5">
+              <div class="glass-panel rounded-full px-4 py-1.5 text-xs tracking-[0.2em] text-cyan-200">
+                靜心等待靈魚上鉤⋯
+              </div>
+              <button id="btnCancelCast" class="glass-panel px-5 py-2 rounded-full text-xs tracking-[0.2em] text-slate-300 border border-white/15 active:scale-95 transition">
+                收竿取消
+              </button>
+            </div>
+
+            <!-- REELING 狀態 -->
+            <div id="fishingReelUI" class="hidden text-center">
+              <div id="reelHintMain" class="glass-panel inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs tracking-wider text-emerald-200 border border-emerald-400/30">
+                微微傾斜手機（或拖曳畫面）鎖定光環
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- ==================== TAB 3：工坊 ==================== -->
-      <section id="tabUpgrades" class="hidden flex-1 flex flex-col pointer-events-auto overflow-y-auto no-scrollbar py-2 gap-3">
-        <div class="text-center mb-1">
-          <h2 class="text-lg font-light tracking-[0.3em] text-cyan-200">靈境工坊</h2>
-          <p class="text-[11px] text-slate-400 mt-0.5">消耗出售魚獲的金幣，強化感應與魚塘生態</p>
-        </div>
-
-        <div id="upgradeList" class="flex flex-col gap-2.5">
-          <!-- 由 JS 動態填入 3 項升級卡片 -->
-        </div>
-
-        <!-- 圖鑑進度與重置存檔 -->
-        <div class="glass-panel rounded-2xl p-3.5 mt-1 flex items-center justify-between text-xs">
-          <div>
-            <div class="text-slate-300 font-medium">已發現魚種圖鑑</div>
-            <div id="dexProgressText" class="text-[11px] text-cyan-300 mt-0.5">1 / 8 種</div>
+        <!-- ==================== TAB 2：魚塘 ==================== -->
+        <section id="tabPond" class="hidden flex-1 flex flex-col justify-between py-2 pointer-events-none">
+          <div class="mt-1 flex items-center justify-between gap-2 pointer-events-auto">
+            <span id="autoFeedStatus" class="glass-panel px-3 py-1 rounded-full text-[11px] tracking-wider text-slate-300">
+              輕觸水面吸引魚群
+            </span>
+            <button id="btnZenMode" class="glass-panel px-3 py-1 rounded-full text-[11px] tracking-widest text-cyan-300 border border-cyan-400/35 active:scale-95 transition">
+              ✦ 純觀賞模式
+            </button>
           </div>
-          <button id="btnResetSave" class="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[11px] active:scale-95 transition">
-            重置測試存檔
-          </button>
+
+          <div class="w-full pointer-events-auto flex flex-col gap-2.5 mb-1">
+            <button id="btnFeedPond" class="rgb-btn w-full py-3 rounded-2xl text-sm font-medium tracking-[0.2em] text-white flex items-center justify-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_#34d399]"></span>
+              <span id="feedBtnText">撒下基礎飼料 (餵魚)</span>
+            </button>
+
+            <div class="glass-panel rounded-2xl p-2">
+              <div class="flex items-center justify-between px-1.5 mb-1.5 text-[11px] text-slate-400">
+                <span>魚塘棲息清單</span>
+                <span id="pondDropRateHint" class="text-cyan-300/90">特殊餌產出率 55%</span>
+              </div>
+              <div id="pondRoster" class="flex gap-2 overflow-x-auto no-scrollbar pb-0.5"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 3：圖鑑 ==================== -->
+        <section id="tabDex" class="hidden flex-1 flex flex-col pointer-events-auto overflow-y-auto no-scrollbar py-2 gap-3">
+          <div class="text-center">
+            <h2 class="text-lg font-light tracking-[0.3em] text-cyan-200">靈魚圖鑑</h2>
+            <div class="mt-1 flex items-center justify-center gap-3 text-[11px] text-slate-400">
+              <span>已收集 <strong id="dexCountText" class="text-cyan-300">1 / 12</strong> 種</span>
+              <span>•</span>
+              <span>異色光譜 <strong id="dexShinyCountText" class="text-fuchsia-300">0 / 12</strong></span>
+            </div>
+          </div>
+          <div id="dexGrid" class="grid grid-cols-2 gap-2.5 pb-2"></div>
+        </section>
+
+        <!-- ==================== TAB 4：工坊 ==================== -->
+        <section id="tabUpgrades" class="hidden flex-1 flex flex-col pointer-events-auto overflow-y-auto no-scrollbar py-2 gap-3">
+          <div class="text-center">
+            <h2 class="text-lg font-light tracking-[0.3em] text-cyan-200">靈境工坊</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">強化感應校準、魚塘生態與自動離線收益</p>
+          </div>
+
+          <div id="upgradeList" class="flex flex-col gap-2.5"></div>
+
+          <div class="mt-1">
+            <div class="flex items-center justify-between px-1 mb-2">
+              <h3 class="text-xs font-medium tracking-[0.22em] text-slate-200">水景主題</h3>
+              <span class="text-[10px] text-slate-400">解鎖後即時套用</span>
+            </div>
+            <div id="themeGrid" class="grid grid-cols-2 gap-2"></div>
+          </div>
+
+          <div class="glass-panel rounded-2xl p-3.5 mt-1 mb-2 flex items-center justify-between text-xs">
+            <div>
+              <div class="text-slate-300 font-medium">本地存檔管理</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">所有進度與設定皆自動儲存</div>
+            </div>
+            <button id="btnResetSave" class="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[11px] active:scale-95 transition">
+              重置存檔
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <!-- 底部常駐導覽列 -->
+      <nav class="w-full max-w-md mx-auto px-3 safe-bottom pt-1 pointer-events-auto">
+        <div class="glass-panel rounded-2xl p-1.5 grid grid-cols-4 gap-1">
+          <button data-tab="fishing" class="nav-tab active py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.15em] text-slate-300 transition flex items-center justify-center">垂釣</button>
+          <button data-tab="pond" class="nav-tab py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.15em] text-slate-300 transition flex items-center justify-center">魚塘</button>
+          <button data-tab="dex" class="nav-tab py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.15em] text-slate-300 transition flex items-center justify-center">圖鑑</button>
+          <button data-tab="upgrades" class="nav-tab py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.15em] text-slate-300 transition flex items-center justify-center">工坊</button>
         </div>
-      </section>
-    </main>
+      </nav>
+    </div>
 
-    <!-- 底部常駐導覽列 (3 頁籤) -->
-    <nav class="w-full max-w-md mx-auto px-3 pb-3 pt-1 pointer-events-auto">
-      <div class="glass-panel rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
-        <button data-tab="fishing" class="nav-tab active py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.2em] text-slate-300 transition flex items-center justify-center gap-1.5">
-          <span>垂釣</span>
-        </button>
-        <button data-tab="pond" class="nav-tab py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.2em] text-slate-300 transition flex items-center justify-center gap-1.5">
-          <span>魚塘</span>
-        </button>
-        <button data-tab="upgrades" class="nav-tab py-2.5 rounded-xl border border-transparent text-xs font-medium tracking-[0.2em] text-slate-300 transition flex items-center justify-center gap-1.5">
-          <span>工坊</span>
-        </button>
-      </div>
-    </nav>
-  </div>
+    <!-- 釣獲結算彈窗 -->
+    <div id="catchModal" class="fixed inset-0 z-30 hidden items-center justify-center p-5 bg-slate-950/75 backdrop-blur-md">
+      <div class="glass-panel w-full max-w-sm rounded-3xl p-5 flex flex-col items-center text-center border border-white/15 relative overflow-hidden">
+        <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400"></div>
 
-  <!-- 釣獲結算彈窗 -->
-  <div id="catchModal" class="fixed inset-0 z-30 hidden items-center justify-center p-5 bg-slate-950/75 backdrop-blur-md">
-    <div class="glass-panel w-full max-w-sm rounded-3xl p-5 flex flex-col items-center text-center border border-white/15 relative overflow-hidden">
-      <div id="modalTopBar" class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400"></div>
+        <div class="flex flex-wrap items-center justify-center gap-1.5 mt-1">
+          <span id="modalRarity" class="text-[11px] tracking-[0.2em] px-2.5 py-0.5 rounded-full bg-white/5 text-cyan-300 border border-cyan-400/30">普通</span>
+          <span id="modalNewTag" class="text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-medium">新魚種</span>
+          <span id="modalRecordTag" class="hidden text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/45 font-bold">NEW RECORD!</span>
+          <span id="modalShinyTag" class="hidden text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/60 font-bold">✨ 異色光譜 2x</span>
+        </div>
 
-      <div class="flex items-center gap-2 mt-1">
-        <span id="modalRarity" class="text-[11px] tracking-[0.2em] px-2.5 py-0.5 rounded-full bg-white/5 text-cyan-300 border border-cyan-400/30">普通</span>
-        <span id="modalNewTag" class="text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-medium">新魚種</span>
-      </div>
+        <div class="my-3.5 w-56 h-32 rounded-2xl bg-slate-950/65 border border-white/5 flex items-center justify-center">
+          <canvas id="fishPreviewCanvas" width="224" height="128"></canvas>
+        </div>
 
-      <div class="my-3.5 w-56 h-32 rounded-2xl bg-slate-950/65 border border-white/5 flex items-center justify-center">
-        <canvas id="fishPreviewCanvas" width="224" height="128" class="w-full h-full"></canvas>
-      </div>
+        <h3 id="modalFishName" class="text-xl font-medium tracking-[0.18em] text-white">墨韻霓虹鯉</h3>
+        <div class="mt-2 flex items-center justify-center gap-4 text-xs text-slate-300 tabular-nums">
+          <span>體長 <strong id="modalFishSize" class="text-cyan-300">24.6 cm</strong></span>
+          <span>•</span>
+          <span>價值 <strong id="modalFishValue" class="text-amber-300">16 金幣</strong></span>
+        </div>
 
-      <h2 id="modalFishName" class="text-xl font-medium tracking-[0.2em] text-white">墨韻霓虹鯉</h2>
-      <div class="mt-1.5 flex items-center justify-center gap-3 text-xs text-slate-400">
-        <span>體長 <strong id="modalFishSize" class="text-slate-200">28.4 cm</strong></span>
-        <span>•</span>
-        <span>價值 <strong id="modalFishValue" class="text-amber-300">18 金幣</strong></span>
-      </div>
-
-      <div class="mt-5 w-full grid grid-cols-2 gap-2.5">
-        <button id="btnKeepFish" class="py-3 px-2 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs sm:text-sm font-medium tracking-wider active:scale-95 transition disabled:opacity-40">
-          放入魚塘
-        </button>
-        <button id="btnSellFish" class="py-3 px-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-medium tracking-wider active:scale-95 transition">
-          出售 (+18 金幣)
-        </button>
+        <div class="grid grid-cols-2 gap-2.5 w-full mt-5">
+          <button id="btnKeepFish" class="rgb-btn py-2.5 rounded-xl text-xs font-medium tracking-[0.16em] text-white">放入魚塘</button>
+          <button id="btnSellFish" class="py-2.5 rounded-xl text-xs font-medium tracking-[0.12em] bg-amber-500/20 border border-amber-400/45 text-amber-200 active:scale-95 transition">出售 (+16 金幣)</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- 輕量提示 Toast -->
-  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 -translate-y-2 glass-panel px-4 py-1.5 rounded-full text-xs tracking-wider text-cyan-200 border border-cyan-400/35 whitespace-nowrap transition-all duration-200">
-    提示訊息
-  </div>
-
-  <script>
-    /**
-     * ============================================================================
-     * 禪・光釣 (ZEN RGB FISHING) - 核心設定與資料表
-     * ============================================================================
-     */
-    const SAVE_KEY = 'zen_rgb_fishing_save_v1';
-
-    const CONFIG = {
-      MAX_TILT_DEG: 15,        // ±15° 對應競技圓盤邊緣
-      DECAY_RATE: 0.75,        // 離開目標光環時的進度衰減速度
-      GYRO_SMOOTHING: 0.15,    // 陀螺儀平滑濾波係數
-      WAIT_MIN_MS: 2000,       // 等待上鉤最短毫秒
-      WAIT_MAX_MS: 4000,       // 等待上鉤最長毫秒
-      FEED_COOLDOWN_MS: 3000   // 餵魚冷卻 3 秒（方便快速測試）
-    };
-
-    // 3 種魚餌
-    const BAITS = [
-      {
-        id: 'dew',
-        name: '露珠原餌',
-        infinite: true,
-        color: '#22d3ee',
-        desc: '免費無限・可釣起普通與稀有魚',
-        weights: { common: 72, rare: 25, epic: 3, mythic: 0 }
-      },
-      {
-        id: 'neon',
-        name: '霓虹螢光餌',
-        infinite: false,
-        color: '#e879f9',
-        desc: '魚塘產出・大幅提升稀有與史詩魚機率',
-        weights: { common: 15, rare: 55, epic: 26, mythic: 4 }
-      },
-      {
-        id: 'void',
-        name: '虹彩虛空餌',
-        infinite: false,
-        color: '#fbbf24',
-        desc: '魚塘稀有產出・吸引史詩與神話級 RGB 魚',
-        weights: { common: 0, rare: 18, epic: 50, mythic: 32 }
-      }
-    ];
-
-    // 8 種禪系 + RGB 魚種
-    const SPECIES = [
-      {
-        id: 'ink_koi',
-        name: '墨韻霓虹鯉',
-        rarity: 'common',
-        rarityLabel: '普通',
-        stages: 1,
-        driftAmp: 9,
-        driftSpeed: 1.4,
-        minSize: 18, maxSize: 34,
-        baseValue: 14,
-        colors: ['#22d3ee', '#818cf8']
-      },
-      {
-        id: 'cyan_glass',
-        name: '青光琉璃魚',
-        rarity: 'common',
-        rarityLabel: '普通',
-        stages: 1,
-        driftAmp: 12,
-        driftSpeed: 1.6,
-        minSize: 14, maxSize: 26,
-        baseValue: 16,
-        colors: ['#38bdf8', '#34d399']
-      },
-      {
-        id: 'jade_bream',
-        name: '翠影竹葉鯛',
-        rarity: 'common',
-        rarityLabel: '普通',
-        stages: 2,
-        driftAmp: 14,
-        driftSpeed: 1.8,
-        minSize: 20, maxSize: 38,
-        baseValue: 22,
-        colors: ['#34d399', '#a3e635']
-      },
-      {
-        id: 'violet_glow',
-        name: '幽紫水母魚',
-        rarity: 'rare',
-        rarityLabel: '稀有',
-        stages: 2,
-        driftAmp: 18,
-        driftSpeed: 2.0,
-        minSize: 24, maxSize: 44,
-        baseValue: 36,
-        colors: ['#c084fc', '#e879f9']
-      },
-      {
-        id: 'crimson_betta',
-        name: '緋紅脈衝鬥魚',
-        rarity: 'rare',
-        rarityLabel: '稀有',
-        stages: 2,
-        driftAmp: 21,
-        driftSpeed: 2.2,
-        minSize: 22, maxSize: 42,
-        baseValue: 42,
-        colors: ['#fb7185', '#f472b6']
-      },
-      {
-        id: 'cyber_goldfish',
-        name: '賽博金魚・零',
-        rarity: 'epic',
-        rarityLabel: '史詩',
-        stages: 3,
-        driftAmp: 24,
-        driftSpeed: 2.4,
-        minSize: 32, maxSize: 56,
-        baseValue: 75,
-        colors: ['#fbbf24', '#f43f5e']
-      },
-      {
-        id: 'stardust_eel',
-        name: '星塵幻影鰻',
-        rarity: 'epic',
-        rarityLabel: '史詩',
-        stages: 3,
-        driftAmp: 27,
-        driftSpeed: 2.6,
-        minSize: 55, maxSize: 95,
-        baseValue: 88,
-        colors: ['#818cf8', '#22d3ee']
-      },
-      {
-        id: 'taiji_arowana',
-        name: '虹彩太極龍魚',
-        rarity: 'mythic',
-        rarityLabel: '神話',
-        stages: 3,
-        driftAmp: 31,
-        driftSpeed: 2.8,
-        minSize: 75, maxSize: 135,
-        baseValue: 160,
-        colors: ['#22d3ee', '#e879f9', '#fbbf24']
-      }
-    ];
-
-    // 3 條工坊升級路線
-    const UPGRADE_DEFS = {
-      sensor: {
-        name: '靈境感應器',
-        desc: '擴大目標光環半徑並縮短鎖定停留時間',
-        levels: [
-          { radius: 42, hold: 1.00, cost: 0 },
-          { radius: 48, hold: 0.85, cost: 60 },
-          { radius: 54, hold: 0.70, cost: 140 },
-          { radius: 60, hold: 0.55, cost: 260 }
-        ]
-      },
-      pond: {
-        name: '魚塘擴建',
-        desc: '擴充魚塘最大容納魚群數量，提升餵食產出',
-        levels: [
-          { cap: 4, cost: 0 },
-          { cap: 6, cost: 80 },
-          { cap: 8, cost: 180 },
-          { cap: 12, cost: 320 }
-        ]
-      },
-      feed: {
-        name: '光韻飼料',
-        desc: '提升餵魚時產出特殊釣餌與虛空餌的機率',
-        levels: [
-          { dropRate: 0.55, voidChance: 0.20, cost: 0 },
-          { dropRate: 0.70, voidChance: 0.30, cost: 70 },
-          { dropRate: 0.85, voidChance: 0.42, cost: 160 },
-          { dropRate: 1.00, voidChance: 0.55, cost: 300 }
-        ]
-      }
-    };
-
-    /**
-     * ============================================================================
-     * 純 Web Audio API 禪系電子音效引擎
-     * ============================================================================
-     */
-    class ZenAudio {
-      constructor() {
-        this.ctx = null;
-        this.enabled = true;
-        this.holdOsc = null;
-        this.holdGain = null;
-        this.scale = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
-      }
-
-      init() {
-        if (!this.ctx) {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (AC) this.ctx = new AC();
-        }
-        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-      }
-
-      playTone(freq, type = 'sine', dur = 0.4, vol = 0.16, delay = 0) {
-        if (!this.enabled || !this.ctx) return;
-        const t = this.ctx.currentTime + delay;
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(vol, t + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-        osc.connect(gain).connect(this.ctx.destination);
-        osc.start(t);
-        osc.stop(t + dur + 0.02);
-      }
-
-      playPlop() {
-        if (!this.enabled || !this.ctx) return;
-        const t = this.ctx.currentTime;
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(300, t);
-        osc.frequency.exponentialRampToValueAtTime(90, t + 0.16);
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.2, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-        osc.connect(gain).connect(this.ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.25);
-      }
-
-      playBite() {
-        this.playTone(440, 'sine', 1.2, 0.18, 0);
-        this.playTone(880, 'triangle', 0.9, 0.07, 0.02);
-        this.playTone(1318.5, 'sine', 0.7, 0.05, 0.05);
-      }
-
-      updateHold(active, progress) {
-        if (!this.enabled || !this.ctx || !active) {
-          this.stopHold();
-          return;
-        }
-        const t = this.ctx.currentTime;
-        if (!this.holdOsc) {
-          this.holdOsc = this.ctx.createOscillator();
-          this.holdGain = this.ctx.createGain();
-          this.holdOsc.type = 'triangle';
-          this.holdOsc.frequency.setValueAtTime(260, t);
-          this.holdGain.gain.setValueAtTime(0.001, t);
-          this.holdOsc.connect(this.holdGain).connect(this.ctx.destination);
-          this.holdOsc.start(t);
-        }
-        this.holdOsc.frequency.setTargetAtTime(260 + progress * 240, t, 0.05);
-        this.holdGain.gain.setTargetAtTime(0.055, t, 0.05);
-      }
-
-      stopHold() {
-        if (this.holdOsc && this.ctx) {
-          try {
-            this.holdGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.03);
-            this.holdOsc.stop(this.ctx.currentTime + 0.1);
-          } catch (e) {}
-          this.holdOsc = null;
-          this.holdGain = null;
-        }
-      }
-
-      playStage(idx) {
-        this.playTone(this.scale[idx % this.scale.length], 'sine', 0.65, 0.2);
-      }
-
-      playCatch() {
-        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-          this.playTone(f, 'sine', 0.8, 0.14, i * 0.08);
-        });
-      }
-
-      playFeedSparkle() {
-        this.playTone(659.25, 'sine', 0.35, 0.12, 0);
-        this.playTone(987.77, 'triangle', 0.4, 0.1, 0.07);
-      }
-
-      playCoin() {
-        this.playTone(880, 'sine', 0.25, 0.12, 0);
-        this.playTone(1174.66, 'sine', 0.35, 0.12, 0.06);
-      }
-    }
-
-    /**
-     * ============================================================================
-     * 存檔資料與即時遊戲狀態
-     * ============================================================================
-     */
-    const audio = new ZenAudio();
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
-
-    let width = window.innerWidth;
-    let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    function createDefaultSave() {
-      return {
-        coins: 40,
-        baits: { neon: 2, void: 1 },
-        pond: [
-          { uid: 'init_1', speciesId: 'ink_koi', size: '24.6', value: 16 }
-        ],
-        discovered: ['ink_koi'],
-        upgrades: { sensor: 0, pond: 0, feed: 0 }
-      };
-    }
-
-    let save = createDefaultSave();
-
-    function loadSave() {
-      try {
-        const raw = localStorage.getItem(SAVE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          save = { ...createDefaultSave(), ...parsed };
-          if (!save.baits) save.baits = { neon: 2, void: 1 };
-          if (!save.upgrades) save.upgrades = { sensor: 0, pond: 0, feed: 0 };
-        }
-      } catch (e) {
-        save = createDefaultSave();
-      }
-    }
-
-    function persistSave() {
-      try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-      } catch (e) {}
-    }
-
-    const state = {
-      activeTab: 'fishing', // fishing | pond | upgrades
-      phase: 'IDLE',        // IDLE | WAITING | REELING | RESULT
-      baitIndex: 0,
-      waitTimer: null,
-      currentFish: null,
-      caughtResult: null,
-
-      // 陀螺儀與觸控模擬
-      gyroActive: false,
-      rawBeta: 0,
-      rawGamma: 0,
-      zeroBeta: 0,
-      zeroGamma: 0,
-      touchActive: false,
-      touchNormX: 0,
-      touchNormY: 0,
-
-      // 收竿競技參數
-      arenaRadius: 130,
-      dotX: 0,
-      dotY: 0,
-      dotTrail: [],
-      targetX: 0,
-      targetY: 0,
-      stageCurrent: 0,
-      stageTotal: 1,
-      holdProgress: 0,
-      reelElapsed: 0,
-      lastVibeMs: 0,
-
-      // 魚塘動畫實體
-      swimFish: [],
-      ripples: [],
-      pellets: [],
-      baitOrbs: [],
-      floatTexts: [],
-      feedCooldownUntil: 0,
-      resetConfirmPending: false
-    };
-
-    // UI 參照
-    const $ = (id) => document.getElementById(id);
-    const ui = {
-      hudCoins: $('hudCoins'),
-      hudPondCap: $('hudPondCap'),
-      gyroDot: $('gyroDot'),
-      gyroModeText: $('gyroModeText'),
-      gyroLiveVal: $('gyroLiveVal'),
-      btnAudioToggle: $('btnAudioToggle'),
-      iconSoundOn: $('iconSoundOn'),
-      iconSoundOff: $('iconSoundOff'),
-      reelingBar: $('reelingBar'),
-      telStage: $('telStage'),
-      telHold: $('telHold'),
-      btnResetZero: $('btnResetZero'),
-
-      tabFishing: $('tabFishing'),
-      tabPond: $('tabPond'),
-      tabUpgrades: $('tabUpgrades'),
-
-      fishingTitle: $('fishingTitle'),
-      fishingIdleUI: $('fishingIdleUI'),
-      fishingWaitUI: $('fishingWaitUI'),
-      fishingReelUI: $('fishingReelUI'),
-      reelHintMain: $('reelHintMain'),
-      btnBaitPrev: $('btnBaitPrev'),
-      btnBaitNext: $('btnBaitNext'),
-      baitDot: $('baitDot'),
-      baitName: $('baitName'),
-      baitQtyBadge: $('baitQtyBadge'),
-      baitDesc: $('baitDesc'),
-      btnCast: $('btnCast'),
-      btnCancelCast: $('btnCancelCast'),
-
-      btnFeedPond: $('btnFeedPond'),
-      feedBtnText: $('feedBtnText'),
-      pondDropRateHint: $('pondDropRateHint'),
-      pondRoster: $('pondRoster'),
-
-      upgradeList: $('upgradeList'),
-      dexProgressText: $('dexProgressText'),
-      btnResetSave: $('btnResetSave'),
-
-      catchModal: $('catchModal'),
-      modalRarity: $('modalRarity'),
-      modalNewTag: $('modalNewTag'),
-      modalFishName: $('modalFishName'),
-      modalFishSize: $('modalFishSize'),
-      modalFishValue: $('modalFishValue'),
-      btnKeepFish: $('btnKeepFish'),
-      btnSellFish: $('btnSellFish'),
-      fishPreviewCanvas: $('fishPreviewCanvas'),
-      toast: $('toast')
-    };
-
-    /**
-     * ============================================================================
-     * 輔助與統計數值取得
-     * ============================================================================
-     */
-    function getSensorStat() {
-      return UPGRADE_DEFS.sensor.levels[save.upgrades.sensor] || UPGRADE_DEFS.sensor.levels[0];
-    }
-    function getPondCap() {
-      return (UPGRADE_DEFS.pond.levels[save.upgrades.pond] || UPGRADE_DEFS.pond.levels[0]).cap;
-    }
-    function getFeedStat() {
-      return UPGRADE_DEFS.feed.levels[save.upgrades.feed] || UPGRADE_DEFS.feed.levels[0];
-    }
-    function getSpeciesById(id) {
-      return SPECIES.find(s => s.id === id) || SPECIES[0];
-    }
-
-    function showToast(msg) {
-      ui.toast.textContent = msg;
-      ui.toast.classList.remove('opacity-0', '-translate-y-2');
-      ui.toast.classList.add('opacity-100', 'translate-y-0');
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => {
-        ui.toast.classList.add('opacity-0', '-translate-y-2');
-        ui.toast.classList.remove('opacity-100', 'translate-y-0');
-      }, 1900);
-    }
-
-    function spawnRipple(x, y, maxR = 120, color = '#22d3ee', lw = 2) {
-      state.ripples.push({ x, y, r: 5, maxR, alpha: 0.85, color, lw });
-    }
-
-    function spawnFloatText(x, y, text, color = '#22d3ee') {
-      state.floatTexts.push({ x, y, text, color, alpha: 1, vy: -32 });
-    }
-
-    /**
-     * ============================================================================
-     * 魚塘游動實體同步與渲染
-     * ============================================================================
-     */
-    function syncSwimFish() {
-      const existingMap = new Map(state.swimFish.map(f => [f.uid, f]));
-      state.swimFish = save.pond.map(item => {
-        if (existingMap.has(item.uid)) return existingMap.get(item.uid);
-        const sp = getSpeciesById(item.speciesId);
-        return {
-          uid: item.uid,
-          species: sp,
-          x: width * (0.2 + Math.random() * 0.6),
-          y: height * (0.25 + Math.random() * 0.45),
-          angle: Math.random() * Math.PI * 2,
-          speed: 0.5 + Math.random() * 0.45,
-          phase: Math.random() * Math.PI * 2,
-          size: 16 + Math.min(12, parseFloat(item.size) * 0.12),
-          trail: []
-        };
-      });
-    }
-
-    function drawProceduralFish(c, x, y, angle, size, colors, phase, alpha = 0.85) {
-      c.save();
-      c.translate(x, y);
-      c.rotate(angle);
-      c.globalAlpha = alpha;
-
-      const wag = Math.sin(phase) * size * 0.25;
-      const grad = c.createLinearGradient(size, 0, -size * 1.4, 0);
-      grad.addColorStop(0, colors[0]);
-      grad.addColorStop(1, colors[1] || colors[0]);
-
-      c.shadowBlur = 14;
-      c.shadowColor = colors[0];
-      c.strokeStyle = grad;
-      c.fillStyle = 'rgba(10, 18, 36, 0.65)';
-      c.lineWidth = 2;
-
-      // 魚身
-      c.beginPath();
-      c.moveTo(size, 0);
-      c.quadraticCurveTo(size * 0.2, -size * 0.55, -size * 0.75, wag * 0.6);
-      c.quadraticCurveTo(size * 0.2, size * 0.55, size, 0);
-      c.closePath();
-      c.fill();
-      c.stroke();
-
-      // 魚尾
-      c.beginPath();
-      c.moveTo(-size * 0.7, wag * 0.6);
-      c.lineTo(-size * 1.38, -size * 0.42 + wag * 1.4);
-      c.quadraticCurveTo(-size * 1.05, wag, -size * 1.38, size * 0.42 + wag * 1.4);
-      c.closePath();
-      c.strokeStyle = colors[1] || colors[0];
-      c.stroke();
-
-      // 發光背脊線
-      c.beginPath();
-      c.moveTo(size * 0.55, 0);
-      c.quadraticCurveTo(0, wag * 0.2, -size * 0.5, wag * 0.5);
-      c.strokeStyle = colors[2] || '#ffffff';
-      c.lineWidth = 1.2;
-      c.stroke();
-
-      // 魚眼
-      c.beginPath();
-      c.arc(size * 0.58, -size * 0.12, Math.max(1.8, size * 0.08), 0, Math.PI * 2);
-      c.fillStyle = '#ffffff';
-      c.fill();
-
-      c.restore();
-    }
-
-    /**
-     * ============================================================================
-     * 陀螺儀監聽與動態零點校準
-     * ============================================================================
-     */
-    function onDeviceOrientation(e) {
-      if (typeof e.beta === 'number' && typeof e.gamma === 'number') {
-        if (!state.gyroActive) {
-          state.gyroActive = true;
-          ui.gyroDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]';
-          ui.gyroModeText.textContent = '陀螺儀';
-        }
-        state.rawBeta = e.beta;
-        state.rawGamma = e.gamma;
-      }
-    }
-
-    async function initGyroPermission() {
-      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-        try {
-          const res = await DeviceOrientationEvent.requestPermission();
-          if (res === 'granted') {
-            window.addEventListener('deviceorientation', onDeviceOrientation);
-          } else {
-            showToast('未允許體感權限，將使用觸控模擬');
-          }
-        } catch (err) {}
-      } else {
-        window.addEventListener('deviceorientation', onDeviceOrientation);
-      }
-    }
-
-    function setDynamicZero(silent = false) {
-      state.zeroBeta = state.rawBeta;
-      state.zeroGamma = state.rawGamma;
-      if (!silent) showToast('已重設陀螺儀零點');
-    }
-
-    /**
-     * ============================================================================
-     * UI 渲染與頁籤切換
-     * ============================================================================
-     */
-    function updateAllUI() {
-      // HUD
-      ui.hudCoins.textContent = save.coins;
-      ui.hudPondCap.textContent = `${save.pond.length}/${getPondCap()}`;
-
-      // 魚餌資訊
-      const bait = BAITS[state.baitIndex];
-      ui.baitName.textContent = bait.name;
-      ui.baitDesc.textContent = bait.desc;
-      ui.baitDot.style.backgroundColor = bait.color;
-      ui.baitDot.style.boxShadow = `0 0 10px ${bait.color}`;
-      if (bait.infinite) {
-        ui.baitQtyBadge.textContent = '∞';
-        ui.btnCast.disabled = false;
-      } else {
-        const qty = save.baits[bait.id] || 0;
-        ui.baitQtyBadge.textContent = `剩餘 ${qty}`;
-        ui.btnCast.disabled = qty <= 0;
-      }
-
-      // 魚塘頁籤
-      const feedStat = getFeedStat();
-      ui.pondDropRateHint.textContent = `特殊餌產出率 ${Math.round(feedStat.dropRate * 100)}%`;
-      renderPondRoster();
-
-      // 工坊頁籤
-      renderUpgrades();
-      ui.dexProgressText.textContent = `${save.discovered.length} / ${SPECIES.length} 種`;
-    }
-
-    function renderPondRoster() {
-      if (save.pond.length === 0) {
-        ui.pondRoster.innerHTML = `<div class="w-full py-3 text-center text-xs text-slate-500">魚塘目前空無一魚，快去垂釣吧！</div>`;
-        return;
-      }
-      ui.pondRoster.innerHTML = save.pond.map(item => {
-        const sp = getSpeciesById(item.speciesId);
-        return `
-          <div class="shrink-0 w-36 rounded-xl bg-slate-900/75 border border-white/10 p-2 flex flex-col justify-between gap-1.5">
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full shrink-0" style="background:${sp.colors[0]};box-shadow:0 0 8px ${sp.colors[0]}"></span>
-              <span class="text-xs font-medium text-slate-100 truncate">${sp.name}</span>
-            </div>
-            <div class="flex items-center justify-between text-[10px] text-slate-400">
-              <span>${item.size} cm</span>
-              <button data-sell-uid="${item.uid}" class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-300 active:scale-95">
-                出售 +${item.value}
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    function renderUpgrades() {
-      const cards = [
-        {
-          key: 'sensor',
-          def: UPGRADE_DEFS.sensor,
-          statText: (lvl) => `光環 ${lvl.radius}px / 鎖定 ${lvl.hold.toFixed(2)}s`
-        },
-        {
-          key: 'pond',
-          def: UPGRADE_DEFS.pond,
-          statText: (lvl) => `最大容量 ${lvl.cap} 條魚`
-        },
-        {
-          key: 'feed',
-          def: UPGRADE_DEFS.feed,
-          statText: (lvl) => `掉落 ${Math.round(lvl.dropRate * 100)}% / 虛空餌 ${Math.round(lvl.voidChance * 100)}%`
-        }
-      ];
-
-      ui.upgradeList.innerHTML = cards.map(({ key, def, statText }) => {
-        const curIdx = save.upgrades[key] || 0;
-        const curLvl = def.levels[curIdx];
-        const nextLvl = def.levels[curIdx + 1];
-        const isMax = !nextLvl;
-        const canAfford = !isMax && save.coins >= nextLvl.cost;
-
-        return `
-          <div class="glass-panel rounded-2xl p-3.5 flex flex-col gap-2">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-medium text-white">${def.name}</span>
-                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">Lv.${curIdx + 1}</span>
-                </div>
-                <p class="text-[11px] text-slate-400 mt-0.5">${def.desc}</p>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-              <div class="text-[11px] text-slate-300">
-                <div>目前：<span class="text-cyan-200">${statText(curLvl)}</span></div>
-                ${!isMax ? `<div>下級：<span class="text-emerald-300">${statText(nextLvl)}</span></div>` : `<div class="text-amber-300">已達最高等級</div>`}
-              </div>
-              <button data-upgrade="${key}" ${isMax || !canAfford ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl text-xs font-medium tracking-wider transition active:scale-95 ${
-                isMax
-                  ? 'bg-white/5 text-slate-500 border border-white/10'
-                  : canAfford
-                    ? 'bg-amber-500/25 border border-amber-400/60 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.2)]'
-                    : 'bg-white/5 border border-white/10 text-slate-500'
-              }">
-                ${isMax ? 'MAX' : `升級 ${nextLvl.cost} 幣`}
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    function switchTab(tab) {
-      if (state.phase === 'WAITING' || state.phase === 'REELING') {
-        cancelFishing();
-      }
-      state.activeTab = tab;
-      ui.tabFishing.classList.toggle('hidden', tab !== 'fishing');
-      ui.tabPond.classList.toggle('hidden', tab !== 'pond');
-      ui.tabUpgrades.classList.toggle('hidden', tab !== 'upgrades');
-
-      document.querySelectorAll('.nav-tab').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === tab);
-      });
-      updateAllUI();
-    }
-
-    /**
-     * ============================================================================
-     * 垂釣流程控制
-     * ============================================================================
-     */
-    function setFishingPhase(p) {
-      state.phase = p;
-      ui.fishingTitle.classList.toggle('hidden', p !== 'IDLE');
-      ui.fishingIdleUI.classList.toggle('hidden', p !== 'IDLE');
-      ui.fishingWaitUI.classList.toggle('hidden', p !== 'WAITING');
-      ui.fishingReelUI.classList.toggle('hidden', p !== 'REELING');
-      ui.reelingBar.classList.toggle('hidden', p !== 'REELING');
-      if (p !== 'REELING') audio.stopHold();
-    }
-
-    async function startCast() {
-      audio.init();
-      await initGyroPermission();
-
-      const bait = BAITS[state.baitIndex];
-      if (!bait.infinite) {
-        if ((save.baits[bait.id] || 0) <= 0) {
-          showToast('此特殊魚餌不足，請先到魚塘餵魚取得');
-          return;
-        }
-        save.baits[bait.id]--;
-        persistSave();
-        updateAllUI();
-      }
-
-      setFishingPhase('WAITING');
-      audio.playPlop();
-      spawnRipple(width / 2, height / 2, 160, bait.color, 2.5);
-
-      const waitMs = CONFIG.WAIT_MIN_MS + Math.random() * (CONFIG.WAIT_MAX_MS - CONFIG.WAIT_MIN_MS);
-      clearTimeout(state.waitTimer);
-      state.waitTimer = setTimeout(triggerBite, waitMs);
-    }
-
-    function cancelFishing() {
-      clearTimeout(state.waitTimer);
-      setFishingPhase('IDLE');
-    }
-
-    function pickFish(bait) {
-      const entries = Object.entries(bait.weights);
-      const total = entries.reduce((sum, [, w]) => sum + w, 0);
-      let roll = Math.random() * total;
-      let rarity = 'common';
-      for (const [r, w] of entries) {
-        roll -= w;
-        if (roll <= 0) { rarity = r; break; }
-      }
-      const pool = SPECIES.filter(s => s.rarity === rarity);
-      return pool[Math.floor(Math.random() * pool.length)] || SPECIES[0];
-    }
-
-    function spawnTargetRing() {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = state.arenaRadius * (0.35 + Math.random() * 0.42);
-      state.targetX = Math.cos(ang) * dist;
-      state.targetY = Math.sin(ang) * dist;
-      state.holdProgress = 0;
-    }
-
-    function triggerBite() {
-      if (state.phase !== 'WAITING') return;
-
-      // 自動擷取當下姿態為動態零點 (0, 0)
-      setDynamicZero(true);
-      audio.playBite();
-      if (navigator.vibrate) navigator.vibrate([80, 40, 120]);
-
-      const fish = pickFish(BAITS[state.baitIndex]);
-      state.currentFish = fish;
-      state.stageCurrent = 0;
-      state.stageTotal = fish.stages;
-      state.dotX = 0;
-      state.dotY = 0;
-      state.dotTrail = [];
-      state.reelElapsed = 0;
-      state.touchNormX = 0;
-      state.touchNormY = 0;
-
-      spawnRipple(width / 2, height / 2, 230, fish.colors[0], 3.2);
-      spawnRipple(width / 2, height / 2, 160, fish.colors[1], 2);
-
-      spawnTargetRing();
-      setFishingPhase('REELING');
-    }
-
-    function finishCatch() {
-      audio.stopHold();
-      audio.playCatch();
-      if (navigator.vibrate) navigator.vibrate([40, 30, 80]);
-
-      const sp = state.currentFish;
-      const size = (sp.minSize + Math.random() * (sp.maxSize - sp.minSize)).toFixed(1);
-      const ratio = (parseFloat(size) - sp.minSize) / (sp.maxSize - sp.minSize);
-      const value = sp.baseValue + Math.round(ratio * sp.baseValue * 0.45);
-      const isNew = !save.discovered.includes(sp.id);
-
-      if (isNew) {
-        save.discovered.push(sp.id);
-        persistSave();
-      }
-
-      state.caughtResult = { species: sp, size, value, isNew };
-      setFishingPhase('RESULT');
-
-      // 填入結算彈窗
-      ui.modalRarity.textContent = sp.rarityLabel;
-      ui.modalNewTag.textContent = isNew ? '新魚種' : '重複魚種';
-      ui.modalNewTag.className = isNew
-        ? 'text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-medium'
-        : 'text-[11px] tracking-wider px-2.5 py-0.5 rounded-full bg-white/10 text-slate-300 border border-white/15';
-
-      ui.modalFishName.textContent = sp.name;
-      ui.modalFishSize.textContent = `${size} cm`;
-      ui.modalFishValue.textContent = `${value} 金幣`;
-      ui.btnSellFish.textContent = `出售 (+${value} 金幣)`;
-
-      const pondFull = save.pond.length >= getPondCap();
-      ui.btnKeepFish.disabled = pondFull;
-      ui.btnKeepFish.textContent = pondFull ? '魚塘已滿' : '放入魚塘';
-
-      // 繪製預覽魚
-      const pCtx = ui.fishPreviewCanvas.getContext('2d');
-      pCtx.clearRect(0, 0, 224, 128);
-      drawProceduralFish(pCtx, 118, 64, 0, 48, sp.colors, 0.4, 1);
-
-      ui.catchModal.classList.remove('hidden');
-      ui.catchModal.classList.add('flex');
-    }
-
-    /**
-     * ============================================================================
-     * 魚塘餵食與特殊釣餌產出系統
-     * ============================================================================
-     */
-    function feedPond() {
-      audio.init();
-      const now = performance.now();
-      if (now < state.feedCooldownUntil) return;
-      if (save.pond.length === 0) {
-        showToast('魚塘裡還沒有魚可以餵食喔！');
-        return;
-      }
-
-      state.feedCooldownUntil = now + CONFIG.FEED_COOLDOWN_MS;
-      audio.playPlop();
-
-      const pelletCount = Math.min(5, Math.max(2, save.pond.length));
-      for (let i = 0; i < pelletCount; i++) {
-        const px = width * (0.2 + Math.random() * 0.6);
-        const py = height * (0.25 + Math.random() * 0.42);
-        state.pellets.push({ x: px, y: py, r: 4.5, alpha: 1 });
-        spawnRipple(px, py, 65, '#34d399', 1.4);
-      }
-    }
-
-    /**
-     * ============================================================================
-     * 主遊戲迴圈 (Update & Render)
-     * ============================================================================
-     */
-    let lastTime = performance.now();
-
-    function update(dt) {
-      const now = performance.now();
-
-      // 更新頂部陀螺儀即時遙測顯示
-      if (state.gyroActive) {
-        if (state.phase === 'REELING') {
-          const dx = state.rawGamma - state.zeroGamma;
-          const dy = state.rawBeta - state.zeroBeta;
-          ui.gyroLiveVal.textContent = `Δ${dx.toFixed(0)}°/${dy.toFixed(0)}°`;
-        } else {
-          ui.gyroLiveVal.textContent = `${state.rawGamma.toFixed(0)}°/${state.rawBeta.toFixed(0)}°`;
-        }
-      } else {
-        ui.gyroLiveVal.textContent = `${(state.touchNormX * CONFIG.MAX_TILT_DEG).toFixed(0)}°/${(state.touchNormY * CONFIG.MAX_TILT_DEG).toFixed(0)}°`;
-      }
-
-      // 更新餵魚冷卻按鈕
-      if (state.activeTab === 'pond') {
-        const remain = Math.max(0, state.feedCooldownUntil - now);
-        if (remain > 0) {
-          ui.btnFeedPond.disabled = true;
-          ui.feedBtnText.textContent = `飼料準備中 (${(remain / 1000).toFixed(1)}s)`;
-        } else {
-          ui.btnFeedPond.disabled = false;
-          ui.feedBtnText.textContent = '撒下基礎飼料 (餵魚)';
-        }
-      }
-
-      // 1. 更新水波漣漪
-      for (let i = state.ripples.length - 1; i >= 0; i--) {
-        const r = state.ripples[i];
-        r.r += (r.maxR - r.r) * 2.4 * dt + 20 * dt;
-        r.alpha -= 0.78 * dt;
-        if (r.alpha <= 0.01) state.ripples.splice(i, 1);
-      }
-
-      // 2. 更新魚塘游動魚群（含追逐飼料邏輯）
-      const feedStat = getFeedStat();
-      for (const f of state.swimFish) {
-        f.phase += dt * 5.2;
-
-        // 在魚塘頁面且有飼料時，游向最近飼料
-        let targetPellet = null;
-        if (state.activeTab === 'pond' && state.pellets.length > 0) {
-          let bestDist = Infinity;
-          for (const p of state.pellets) {
-            const d = Math.hypot(p.x - f.x, p.y - f.y);
-            if (d < bestDist) { bestDist = d; targetPellet = p; }
-          }
-        }
-
-        if (targetPellet) {
-          const desiredAng = Math.atan2(targetPellet.y - f.y, targetPellet.x - f.x);
-          let diff = desiredAng - f.angle;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          f.angle += diff * 4.5 * dt;
-          f.x += Math.cos(f.angle) * (f.speed * 135) * dt;
-          f.y += Math.sin(f.angle) * (f.speed * 135) * dt;
-
-          // 吃到飼料！
-          if (Math.hypot(targetPellet.x - f.x, targetPellet.y - f.y) < 18) {
-            const idx = state.pellets.indexOf(targetPellet);
-            if (idx !== -1) state.pellets.splice(idx, 1);
-
-            spawnRipple(f.x, f.y, 90, f.species.colors[0], 2.2);
-
-            // 判定是否產出特殊釣餌
-            if (Math.random() < feedStat.dropRate) {
-              const isVoid = Math.random() < feedStat.voidChance;
-              const baitKey = isVoid ? 'void' : 'neon';
-              const baitLabel = isVoid ? '+1 虹彩虛空餌' : '+1 霓虹螢光餌';
-              const orbColor = isVoid ? '#fbbf24' : '#e879f9';
-
-              save.baits[baitKey] = (save.baits[baitKey] || 0) + 1;
-              persistSave();
-              updateAllUI();
-              audio.playFeedSparkle();
-
-              state.baitOrbs.push({ x: f.x, y: f.y, r: 9, color: orbColor, life: 1.0 });
-              spawnFloatText(f.x, f.y - 14, baitLabel, orbColor);
-            }
-          }
-        } else {
-          f.angle += Math.sin(f.phase * 0.25) * 0.012;
-          f.x += Math.cos(f.angle) * (f.speed * 52) * dt;
-          f.y += Math.sin(f.angle) * (f.speed * 52) * dt;
-        }
-
-        // 邊界柔和折返
-        const pad = 45;
-        if (f.x < -pad) f.x = width + pad;
-        if (f.x > width + pad) f.x = -pad;
-        if (f.y < -pad) f.y = height + pad;
-        if (f.y > height + pad) f.y = -pad;
-
-        f.trail.push({ x: f.x, y: f.y });
-        if (f.trail.length > 10) f.trail.shift();
-      }
-
-      // 更新特殊餌光球與浮動文字
-      for (let i = state.baitOrbs.length - 1; i >= 0; i--) {
-        const o = state.baitOrbs[i];
-        o.y -= 28 * dt;
-        o.life -= 0.9 * dt;
-        if (o.life <= 0) state.baitOrbs.splice(i, 1);
-      }
-      for (let i = state.floatTexts.length - 1; i >= 0; i--) {
-        const t = state.floatTexts[i];
-        t.y += t.vy * dt;
-        t.alpha -= 0.72 * dt;
-        if (t.alpha <= 0) state.floatTexts.splice(i, 1);
-      }
-
-      // 3. 垂釣等待微弱水紋
-      if (state.activeTab === 'fishing' && state.phase === 'WAITING' && Math.random() < 0.03) {
-        spawnRipple(width / 2, height / 2, 105, BAITS[state.baitIndex].color, 1.2);
-      }
-
-      // 4. 垂釣收竿物理與鎖定判定
-      if (state.activeTab === 'fishing' && state.phase === 'REELING') {
-        state.reelElapsed += dt;
-        const fish = state.currentFish;
-        const sensor = getSensorStat();
-
-        let normX = 0, normY = 0;
-        if (state.gyroActive && !state.touchActive) {
-          const dx = state.rawGamma - state.zeroGamma;
-          const dy = state.rawBeta - state.zeroBeta;
-          normX = Math.max(-1, Math.min(1, dx / CONFIG.MAX_TILT_DEG));
-          normY = Math.max(-1, Math.min(1, dy / CONFIG.MAX_TILT_DEG));
-        } else {
-          normX = state.touchNormX;
-          normY = state.touchNormY;
-        }
-
-        // 魚的生命呼吸微弱漂移
-        const driftX = Math.sin(state.reelElapsed * fish.driftSpeed) * fish.driftAmp;
-        const driftY = Math.cos(state.reelElapsed * fish.driftSpeed * 0.82) * fish.driftAmp;
-
-        const targetDotX = normX * (state.arenaRadius - 10) + driftX;
-        const targetDotY = normY * (state.arenaRadius - 10) + driftY;
-
-        state.dotX += (targetDotX - state.dotX) * CONFIG.GYRO_SMOOTHING;
-        state.dotY += (targetDotY - state.dotY) * CONFIG.GYRO_SMOOTHING;
-
-        const dCenter = Math.hypot(state.dotX, state.dotY);
-        if (dCenter > state.arenaRadius) {
-          state.dotX = (state.dotX / dCenter) * state.arenaRadius;
-          state.dotY = (state.dotY / dCenter) * state.arenaRadius;
-        }
-
-        state.dotTrail.push({ x: state.dotX, y: state.dotY });
-        if (state.dotTrail.length > 14) state.dotTrail.shift();
-
-        // 判定是否在目標光環內
-        const inside = Math.hypot(state.dotX - state.targetX, state.dotY - state.targetY) <= sensor.radius;
-
-        if (inside) {
-          state.holdProgress = Math.min(1, state.holdProgress + dt / sensor.hold);
-          audio.updateHold(true, state.holdProgress);
-
-          if (navigator.vibrate && now - state.lastVibeMs > 160) {
-            navigator.vibrate(14);
-            state.lastVibeMs = now;
-          }
-
-          if (state.holdProgress >= 1) {
-            audio.playStage(state.stageCurrent);
-            spawnRipple(width / 2 + state.targetX, height / 2 + state.targetY, 130, fish.colors[0], 3);
-            state.stageCurrent++;
-            if (state.stageCurrent >= state.stageTotal) {
-              finishCatch();
-            } else {
-              spawnTargetRing();
-            }
-          }
-        } else {
-          state.holdProgress = Math.max(0, state.holdProgress - (dt / sensor.hold) * CONFIG.DECAY_RATE);
-          audio.updateHold(false, 0);
-        }
-
-        ui.telStage.textContent = `${Math.min(state.stageCurrent + 1, state.stageTotal)}/${state.stageTotal}`;
-        ui.telHold.textContent = `${(state.holdProgress * sensor.hold).toFixed(2)}s`;
-      }
-    }
-
-    function render() {
-      ctx.clearRect(0, 0, width, height);
-
-      // 1. 繪製背景/魚塘游動魚群
-      const fishAlpha = state.activeTab === 'pond' ? 0.92 : 0.35;
-      for (const f of state.swimFish) {
-        // 尾跡光點
-        if (state.activeTab === 'pond') {
-          for (let i = 0; i < f.trail.length; i++) {
-            const tp = f.trail[i];
-            ctx.beginPath();
-            ctx.arc(tp.x, tp.y, 1.8, 0, Math.PI * 2);
-            ctx.fillStyle = f.species.colors[0];
-            ctx.globalAlpha = (i / f.trail.length) * 0.22;
-            ctx.fill();
-          }
-          ctx.globalAlpha = 1;
-        }
-        drawProceduralFish(ctx, f.x, f.y, f.angle, f.size, f.species.colors, f.phase, fishAlpha);
-      }
-
-      // 2. 繪製魚塘飼料與掉落光球
-      if (state.activeTab === 'pond') {
-        for (const p of state.pellets) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = '#6ee7b7';
-          ctx.shadowBlur = 12;
-          ctx.shadowColor = '#34d399';
-          ctx.fill();
-          ctx.restore();
-        }
-        for (const o of state.baitOrbs) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(o.x, o.y, o.r * o.life, 0, Math.PI * 2);
-          ctx.fillStyle = o.color;
-          ctx.globalAlpha = o.life;
-          ctx.shadowBlur = 18;
-          ctx.shadowColor = o.color;
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-
-      // 3. 繪製水波漣漪
-      for (const r of state.ripples) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
-        ctx.strokeStyle = r.color;
-        ctx.globalAlpha = Math.max(0, r.alpha);
-        ctx.lineWidth = r.lw;
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = r.color;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 4. 繪製浮動提示文字
-      for (const t of state.floatTexts) {
-        ctx.save();
-        ctx.font = '500 13px "Noto Sans TC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = t.color;
-        ctx.globalAlpha = Math.max(0, t.alpha);
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = t.color;
-        ctx.fillText(t.text, t.x, t.y);
-        ctx.restore();
-      }
-
-      const cx = width / 2;
-      const cy = height / 2;
-
-      // 5. 垂釣等待浮標
-      if (state.activeTab === 'fishing' && state.phase === 'WAITING') {
-        const pulse = 1 + Math.sin(performance.now() * 0.005) * 0.22;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, 7 * pulse, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowBlur = 22;
-        ctx.shadowColor = BAITS[state.baitIndex].color;
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // 6. 垂釣收竿水鏡圓盤
-      if (state.activeTab === 'fishing' && state.phase === 'REELING') {
-        const fish = state.currentFish;
-        const sensor = getSensorStat();
-
-        // 外圓與輔助虛線圓
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, state.arenaRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, state.arenaRadius * 0.5, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
-        ctx.setLineDash([4, 6]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.28)';
-        ctx.fill();
-        ctx.restore();
-
-        // 目標光環
-        const tx = cx + state.targetX;
-        const ty = cy + state.targetY;
-        const inside = Math.hypot(state.dotX - state.targetX, state.dotY - state.targetY) <= sensor.radius;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(tx, ty, sensor.radius, 0, Math.PI * 2);
-        ctx.fillStyle = inside ? 'rgba(34, 211, 238, 0.15)' : 'rgba(15, 23, 42, 0.38)';
-        ctx.fill();
-        ctx.strokeStyle = inside ? fish.colors[0] : 'rgba(255, 255, 255, 0.34)';
-        ctx.lineWidth = inside ? 2.5 : 1.5;
-        ctx.shadowBlur = inside ? 18 : 6;
-        ctx.shadowColor = fish.colors[0];
-        ctx.stroke();
-
-        // RGB 鎖定進度弧
-        if (state.holdProgress > 0.005) {
-          const arcGrad = ctx.createLinearGradient(tx - sensor.radius, ty, tx + sensor.radius, ty);
-          arcGrad.addColorStop(0, '#22d3ee');
-          arcGrad.addColorStop(0.5, '#e879f9');
-          arcGrad.addColorStop(1, '#fbbf24');
-          ctx.beginPath();
-          ctx.arc(tx, ty, sensor.radius + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * state.holdProgress);
-          ctx.strokeStyle = arcGrad;
-          ctx.lineWidth = 4.5;
-          ctx.lineCap = 'round';
-          ctx.shadowBlur = 16;
-          ctx.shadowColor = '#e879f9';
-          ctx.stroke();
-        }
-        ctx.restore();
-
-        // 玩家光點拖尾
-        ctx.save();
-        for (let i = 0; i < state.dotTrail.length; i++) {
-          const p = state.dotTrail[i];
-          const ratio = (i + 1) / state.dotTrail.length;
-          ctx.beginPath();
-          ctx.arc(cx + p.x, cy + p.y, 3.5 + ratio * 5, 0, Math.PI * 2);
-          ctx.fillStyle = fish.colors[1] || '#e879f9';
-          ctx.globalAlpha = ratio * 0.32;
-          ctx.fill();
-        }
-        ctx.restore();
-
-        // 玩家主光點
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx + state.dotX, cy + state.dotY, 9.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowBlur = 24;
-        ctx.shadowColor = inside ? '#fbbf24' : '#22d3ee';
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    function loop(now) {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      update(dt);
-      render();
-      requestAnimationFrame(loop);
-    }
-
-    /**
-     * ============================================================================
-     * 事件綁定與初始化
-     * ============================================================================
-     */
-    function handleResize() {
-      width = window.innerWidth;
-      height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      state.arenaRadius = Math.min(width, height) * 0.33;
-    }
-
-    function updateTouchNorm(clientX, clientY) {
-      const dx = (clientX - width / 2) / state.arenaRadius;
-      const dy = (clientY - height / 2) / state.arenaRadius;
-      const len = Math.hypot(dx, dy);
-      state.touchNormX = len > 1 ? dx / len : dx;
-      state.touchNormY = len > 1 ? dy / len : dy;
-    }
-
-    canvas.addEventListener('pointerdown', (e) => {
-      audio.init();
-      if (state.activeTab === 'fishing' && state.phase === 'REELING') {
-        state.touchActive = true;
-        updateTouchNorm(e.clientX, e.clientY);
-      } else {
-        spawnRipple(e.clientX, e.clientY, 100, '#22d3ee', 1.6);
-      }
-    });
-
-    canvas.addEventListener('pointermove', (e) => {
-      if (state.activeTab === 'fishing' && state.phase === 'REELING' && state.touchActive) {
-        updateTouchNorm(e.clientX, e.clientY);
-      }
-    });
-
-    window.addEventListener('pointerup', () => { state.touchActive = false; });
-
-    // 導覽列切換
-    document.querySelectorAll('.nav-tab').forEach(btn => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-    });
-
-    // 垂釣按鈕
-    ui.btnBaitPrev.addEventListener('click', () => {
-      state.baitIndex = (state.baitIndex - 1 + BAITS.length) % BAITS.length;
-      updateAllUI();
-    });
-    ui.btnBaitNext.addEventListener('click', () => {
-      state.baitIndex = (state.baitIndex + 1) % BAITS.length;
-      updateAllUI();
-    });
-    ui.btnCast.addEventListener('click', startCast);
-    ui.btnCancelCast.addEventListener('click', cancelFishing);
-    ui.btnResetZero.addEventListener('click', () => setDynamicZero(false));
-
-    // 結算彈窗按鈕
-    ui.btnKeepFish.addEventListener('click', () => {
-      if (state.caughtResult && save.pond.length < getPondCap()) {
-        save.pond.push({
-          uid: 'f_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          speciesId: state.caughtResult.species.id,
-          size: state.caughtResult.size,
-          value: state.caughtResult.value
-        });
-        persistSave();
-        syncSwimFish();
-        updateAllUI();
-        showToast(`已將「${state.caughtResult.species.name}」放入魚塘`);
-      }
-      ui.catchModal.classList.add('hidden');
-      ui.catchModal.classList.remove('flex');
-      setFishingPhase('IDLE');
-    });
-
-    ui.btnSellFish.addEventListener('click', () => {
-      if (state.caughtResult) {
-        save.coins += state.caughtResult.value;
-        persistSave();
-        updateAllUI();
-        audio.playCoin();
-        showToast(`出售成功！獲得 ${state.caughtResult.value} 金幣`);
-      }
-      ui.catchModal.classList.add('hidden');
-      ui.catchModal.classList.remove('flex');
-      setFishingPhase('IDLE');
-    });
-
-    // 魚塘餵食與快速出售
-    ui.btnFeedPond.addEventListener('click', feedPond);
-    ui.pondRoster.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-sell-uid]');
-      if (!btn) return;
-      const uid = btn.dataset.sellUid;
-      const idx = save.pond.findIndex(f => f.uid === uid);
-      if (idx !== -1) {
-        const [removed] = save.pond.splice(idx, 1);
-        save.coins += removed.value;
-        persistSave();
-        syncSwimFish();
-        updateAllUI();
-        audio.playCoin();
-        showToast(`已出售魚獲，獲得 ${removed.value} 金幣`);
-      }
-    });
-
-    // 工坊升級與重置存檔
-    ui.upgradeList.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-upgrade]');
-      if (!btn || btn.disabled) return;
-      const key = btn.dataset.upgrade;
-      const def = UPGRADE_DEFS[key];
-      const curIdx = save.upgrades[key] || 0;
-      const nextLvl = def.levels[curIdx + 1];
-      if (nextLvl && save.coins >= nextLvl.cost) {
-        save.coins -= nextLvl.cost;
-        save.upgrades[key] = curIdx + 1;
-        persistSave();
-        updateAllUI();
-        audio.playCatch();
-        showToast(`${def.name} 已升級至 Lv.${curIdx + 2}！`);
-      }
-    });
-
-    ui.btnResetSave.addEventListener('click', () => {
-      if (!state.resetConfirmPending) {
-        state.resetConfirmPending = true;
-        ui.btnResetSave.textContent = '再點一次確認重置';
-        setTimeout(() => {
-          state.resetConfirmPending = false;
-          ui.btnResetSave.textContent = '重置測試存檔';
-        }, 3000);
-      } else {
-        state.resetConfirmPending = false;
-        ui.btnResetSave.textContent = '重置測試存檔';
-        save = createDefaultSave();
-        persistSave();
-        syncSwimFish();
-        updateAllUI();
-        showToast('已重置所有測試存檔');
-      }
-    });
-
-    // 音效開關
-    ui.btnAudioToggle.addEventListener('click', () => {
-      audio.enabled = !audio.enabled;
-      ui.iconSoundOn.classList.toggle('hidden', !audio.enabled);
-      ui.iconSoundOff.classList.toggle('hidden', audio.enabled);
-      if (!audio.enabled) audio.stopHold();
-      showToast(audio.enabled ? '音效已開啟' : '音效已靜音');
-    });
-
-    // 啟動
-    window.addEventListener('resize', handleResize);
-    window.onload = function () {
-      handleResize();
-      loadSave();
-      syncSwimFish();
-      updateAllUI();
-      lastTime = performance.now();
-      requestAnimationFrame(loop);
-    };
-  </script>
-</body>
+    <!-- 離線收益彈窗 -->
+    <div id="offlineModal" class="fixed inset-0 z-30 hidden items-center justify-center p-5 bg-slate-950/75 backdrop-blur-md">
+      <div class="glass-panel w-full max-w-xs rounded-3xl p-5 flex flex-col items-center text-center border border-amber-400/30 relative overflow-hidden">
+        <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-amber-300 via-cyan-400 to-fuchsia-400"></div>
+        <div class="text-xs tracking-[0.28em] text-amber-300 mt-1">靜心離線收益</div>
+        <div id="offlineDuration" class="text-[11px] text-slate-400 mt-1">離線 1 小時 12 分</div>
+        <div class="mt-3 text-2xl font-bold text-amber-300 tabular-nums" id="offlineCoins">+24 金幣</div>
+        <div id="offlineBaitsText" class="mt-1.5 text-xs text-cyan-200"></div>
+        <button id="btnClaimOffline" class="rgb-btn w-full mt-5 py-2.5 rounded-xl text-xs font-medium tracking-[0.25em] text-white">收下靈韻</button>
+      </div>
+    </div>
+
+    <!-- Toast 提示 -->
+    <div id="toast" class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-40 opacity-0 transition-opacity duration-300 glass-panel px-4 py-1.5 rounded-full text-xs tracking-wider text-cyan-100 border border-cyan-400/30 whitespace-nowrap"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>
